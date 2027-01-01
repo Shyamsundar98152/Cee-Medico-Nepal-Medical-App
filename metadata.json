@@ -1,0 +1,6 @@
+{
+  "name": "CEE Medico Nepal",
+  "description": "Medical entrance and licensing exam preparation app for NMCLE, PGCEE, and Nursing License in Nepal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
