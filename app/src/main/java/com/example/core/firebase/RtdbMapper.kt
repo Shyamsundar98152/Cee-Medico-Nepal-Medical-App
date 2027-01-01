@@ -29,43 +29,95 @@ object RtdbMapper {
         if (!snapshot.exists()) {
             return UserProfile(uid = uid, email = email, name = name, photoUrl = photoUrl)
         }
-        val statusRaw = snapshot.readString("subscriptionStatus", "status", "accountStatus", "accessStatus").orEmpty()
-        val isApprovedFlag = snapshot.readBoolean("approved", "isApproved", "isPremium", "premium") ?: false
-        val isBlockedFlag = snapshot.readBoolean("blocked", "isBlocked", "disabled") ?: false
+        val profileNode = snapshot.child("profile")
+        val accessNode = snapshot.child("access")
 
-        val expiresRaw = snapshot.readLong("subscriptionExpiresAt", "expiryDate", "expiresAt", "validUntil")
+        val statusRaw = accessNode.readString("status", "subscriptionStatus", "accountStatus", "accessStatus")
+            ?: snapshot.readString("subscriptionStatus", "status", "accountStatus", "accessStatus")
+            ?: ""
+
+        val normalizedStatus = statusRaw.lowercase()
+        val isApprovedFlag = accessNode.readBoolean("approved", "isApproved", "isPremium", "premium")
+            ?: snapshot.readBoolean("approved", "isApproved", "isPremium", "premium")
+            ?: (normalizedStatus in setOf("approved", "active", "premium"))
+        val isBlockedFlag = accessNode.readBoolean("blocked", "isBlocked", "disabled")
+            ?: snapshot.readBoolean("blocked", "isBlocked", "disabled")
+            ?: (normalizedStatus == "blocked")
+
+        val expiresRaw = accessNode.readLong("subscriptionExpiresAt", "expiryDate", "expiresAt", "validUntil")
+            ?: NepalTime.parseIsoOrDateToMillis(accessNode.readString("subscriptionExpiresAt", "expiryDate", "expiresAt", "validUntil"))
+            ?: snapshot.readLong("subscriptionExpiresAt", "expiryDate", "expiresAt", "validUntil")
             ?: NepalTime.parseIsoOrDateToMillis(snapshot.readString("subscriptionExpiresAt", "expiryDate", "expiresAt"))
             ?: 0L
 
-        val demoStarted = snapshot.readLong("demoStartedAt", "trialStartedAt")
+        val registeredAt = accessNode.readLong("registeredAt")
+            ?: NepalTime.parseIsoOrDateToMillis(accessNode.readString("registeredAt"))
+            ?: 0L
+        val demoStarted = accessNode.readLong("demoStartedAt", "trialStartedAt", "registeredAt")
+            ?: NepalTime.parseIsoOrDateToMillis(accessNode.readString("demoStartedAt", "registeredAt"))
+            ?: snapshot.readLong("demoStartedAt", "trialStartedAt")
             ?: NepalTime.parseIsoOrDateToMillis(snapshot.readString("demoStartedAt"))
-            ?: 0L
-        val demoExpires = snapshot.readLong("demoExpiresAt", "trialExpiresAt")
+            ?: registeredAt
+        val demoExpires = accessNode.readLong("demoExpiresAt", "trialExpiresAt")
+            ?: NepalTime.parseIsoOrDateToMillis(accessNode.readString("demoExpiresAt"))
+            ?: snapshot.readLong("demoExpiresAt", "trialExpiresAt")
             ?: NepalTime.parseIsoOrDateToMillis(snapshot.readString("demoExpiresAt"))
-            ?: 0L
-        val createdAt = snapshot.readLong("createdAt", "joinedAt")
+            ?: if (demoStarted > 0L && (normalizedStatus == "demo" || statusRaw.isBlank())) {
+                demoStarted + com.example.domain.model.AccessControlEvaluator.ONE_DAY_MILLIS
+            } else {
+                0L
+            }
+        val createdAt = profileNode.readLong("createdAt", "joinedAt")
+            ?: NepalTime.parseIsoOrDateToMillis(profileNode.readString("createdAt"))
+            ?: registeredAt.takeIf { it > 0L }
+            ?: snapshot.readLong("createdAt", "joinedAt")
             ?: NepalTime.parseIsoOrDateToMillis(snapshot.readString("createdAt"))
             ?: 0L
 
         return UserProfile(
             uid = uid,
-            name = snapshot.readString("name", "displayName", "fullName") ?: name,
-            email = snapshot.readString("email") ?: email,
-            photoUrl = snapshot.readString("photoUrl", "avatarUrl", "photo") ?: photoUrl,
-            selectedModule = ExamModule.fromId(snapshot.readString("selectedModule", "module")),
-            role = snapshot.readString("role") ?: "student",
+            name = profileNode.readString("name", "displayName", "fullName")
+                ?: snapshot.readString("name", "displayName", "fullName")
+                ?: name,
+            email = profileNode.readString("email")
+                ?: accessNode.readString("email")
+                ?: snapshot.readString("email")
+                ?: email,
+            photoUrl = profileNode.readString("photoUrl", "avatarUrl", "photo")
+                ?: snapshot.readString("photoUrl", "avatarUrl", "photo")
+                ?: photoUrl,
+            selectedModule = ExamModule.fromId(
+                profileNode.readString("selectedCourse", "selectedModule", "module")
+                    ?: snapshot.readString("selectedCourse", "selectedModule", "module")
+            ),
+            role = profileNode.readString("role")
+                ?: accessNode.readString("role")
+                ?: snapshot.readString("role")
+                ?: "student",
             isBlocked = isBlockedFlag,
-            blockedReason = snapshot.readString("blockedReason", "blockReason") ?: "",
+            blockedReason = accessNode.readString("blockedReason", "blockReason", "reason")
+                ?: snapshot.readString("blockedReason", "blockReason", "reason")
+                ?: "",
             isApproved = isApprovedFlag,
             subscriptionStatus = statusRaw.ifBlank { if (isApprovedFlag) "approved" else "none" },
-            subscriptionPlan = snapshot.readString("subscriptionPlan", "plan", "planName") ?: "",
+            subscriptionPlan = accessNode.readString("subscriptionPlan", "plan", "planName")
+                ?: snapshot.readString("subscriptionPlan", "plan", "planName")
+                ?: "",
             subscriptionExpiresAtMillis = expiresRaw,
             demoStartedAtMillis = demoStarted,
             demoExpiresAtMillis = demoExpires,
             createdAtMillis = createdAt,
-            lastActiveAtMillis = snapshot.readLong("lastActiveAt") ?: 0L,
-            pendingPaymentId = snapshot.readString("pendingPaymentId") ?: "",
-            pendingPlanName = snapshot.readString("pendingPlanName") ?: ""
+            lastActiveAtMillis = profileNode.readLong("lastActiveAt")
+                ?: snapshot.readLong("lastActiveAt")
+                ?: 0L,
+            pendingPaymentId = profileNode.readString("pendingPaymentId")
+                ?: accessNode.readString("pendingPaymentId")
+                ?: snapshot.readString("pendingPaymentId")
+                ?: "",
+            pendingPlanName = profileNode.readString("pendingPlanName")
+                ?: accessNode.readString("pendingPlanName")
+                ?: snapshot.readString("pendingPlanName")
+                ?: ""
         )
     }
 

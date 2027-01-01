@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
@@ -33,6 +34,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -242,7 +244,7 @@ fun AuthScreen(
                         },
                         onAuthCancelled = {
                             isSigningIn = false
-                            errorMessage = "Sign-in was cancelled. Please choose your Google account to continue."
+                            errorMessage = "Sign-in was cancelled. Tap 'Continue with Google' or use 'Sign in via Browser (Google)' below."
                         },
                         onAuthError = { msg ->
                             isSigningIn = false
@@ -281,6 +283,52 @@ fun AuthScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    errorMessage = null
+                    isSigningIn = true
+                    GoogleSignInHelper.signInWithGoogleWeb(
+                        context = context,
+                        scope = scope,
+                        onAuthSuccess = { uid, email, name, photo ->
+                            scope.launch {
+                                val syncRes = authRepository.ensureUserDocumentOnLogin(uid, email, name, photo)
+                                isSigningIn = false
+                                if (syncRes.isFailure) {
+                                    errorMessage = "Signed in, but profile sync had an issue: ${syncRes.exceptionOrNull()?.localizedMessage}"
+                                }
+                                onAuthenticated()
+                            }
+                        },
+                        onAuthCancelled = {
+                            isSigningIn = false
+                            errorMessage = "Browser Google Sign-In was cancelled. Please choose your Google account to continue."
+                        },
+                        onAuthError = { msg ->
+                            isSigningIn = false
+                            errorMessage = msg
+                        }
+                    )
+                },
+                enabled = !isSigningIn && !isCheckingSession,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("google_web_sign_in_button"),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.OpenInBrowser,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Sign in via Browser (Google)",
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
 
             Text(

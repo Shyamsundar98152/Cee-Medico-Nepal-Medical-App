@@ -67,54 +67,47 @@ class AuthRepositoryImpl(
         photoUrl: String
     ): Result<Unit> {
         return try {
-            val ref = firebaseService.database.getReference(FirebasePaths.userRootPath(uid))
-            val existing = ref.get().await()
+            val db = firebaseService.database
+            val userRef = db.getReference(FirebasePaths.userRootPath(uid))
+            val existing = userRef.get().await()
             val now = System.currentTimeMillis()
-            if (!existing.exists()) {
-                val initial = mapOf(
+
+            // 1. Update writable profile node: users/$uid/profile
+            val profileSnap = existing.child("profile")
+            val profileUpdates = mutableMapOf<String, Any>(
+                "uid" to uid,
+                "lastActiveAt" to now
+            )
+            if (email.isNotBlank()) profileUpdates["email"] = email
+            if (displayName.isNotBlank()) {
+                profileUpdates["name"] = displayName
+                profileUpdates["displayName"] = displayName
+            }
+            if (photoUrl.isNotBlank()) profileUpdates["photoUrl"] = photoUrl
+            if (!profileSnap.hasChild("role")) profileUpdates["role"] = "student"
+            if (!profileSnap.hasChild("createdAt")) profileUpdates["createdAt"] = now
+            if (!profileSnap.hasChild("selectedCourse")) {
+                profileUpdates["selectedCourse"] = ExamModule.NMCLE.id
+            }
+
+            db.getReference(FirebasePaths.userProfilePath(uid))
+                .updateChildren(profileUpdates)
+                .await()
+
+            // 2. Initialize access node ONCE when absent: users/$uid/access
+            //    Rule requires !data.exists(), uid == auth.uid, status == 'demo', and hasChildren(['uid','status','registeredAt'])
+            val accessSnap = existing.child("access")
+            if (!accessSnap.exists()) {
+                val initialAccess = mapOf(
                     "uid" to uid,
-                    "email" to email,
-                    "name" to displayName,
-                    "photoUrl" to photoUrl,
-                    "role" to "student",
-                    "approved" to false,
-                    "blocked" to false,
-                    "subscriptionStatus" to "demo",
+                    "status" to "demo",
+                    "registeredAt" to now,
                     "demoStartedAt" to now,
-                    "demoExpiresAt" to (now + AccessControlEvaluator.ONE_DAY_MILLIS),
-                    "createdAt" to now,
-                    "lastActiveAt" to now
+                    "demoExpiresAt" to (now + AccessControlEvaluator.ONE_DAY_MILLIS)
                 )
-                try {
-                    ref.setValue(initial).await()
-                } catch (writeErr: Exception) {
-                    if (writeErr is CancellationException) throw writeErr
-                    Log.w(TAG, "Full user doc write restricted, trying basic profile fields", writeErr)
-                    val safeProfile = mapOf(
-                        "uid" to uid,
-                        "email" to email,
-                        "name" to displayName,
-                        "photoUrl" to photoUrl,
-                        "demoStartedAt" to now,
-                        "demoExpiresAt" to (now + AccessControlEvaluator.ONE_DAY_MILLIS),
-                        "createdAt" to now,
-                        "lastActiveAt" to now
-                    )
-                    ref.updateChildren(safeProfile).await()
-                }
-            } else {
-                // Only refresh non-privileged metadata; never overwrite approved/subscription/blocked fields
-                val updates = mutableMapOf<String, Any>(
-                    "lastActiveAt" to now
-                )
-                if (email.isNotBlank()) updates["email"] = email
-                if (displayName.isNotBlank()) updates["name"] = displayName
-                if (photoUrl.isNotBlank()) updates["photoUrl"] = photoUrl
-                if (!existing.hasChild("demoStartedAt") && !existing.hasChild("createdAt")) {
-                    updates["demoStartedAt"] = now
-                    updates["demoExpiresAt"] = now + AccessControlEvaluator.ONE_DAY_MILLIS
-                }
-                ref.updateChildren(updates).await()
+                db.getReference(FirebasePaths.userAccessPath(uid))
+                    .setValue(initialAccess)
+                    .await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -127,13 +120,15 @@ class AuthRepositoryImpl(
 
     override suspend fun updateSelectedModule(uid: String, module: ExamModule): Result<Unit> {
         return try {
-            val ref = firebaseService.database.getReference(FirebasePaths.userRootPath(uid))
-            ref.child("selectedModule").setValue(module.id).await()
+            firebaseService.database
+                .getReference(FirebasePaths.userSelectedCoursePath(uid))
+                .setValue(module.id)
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to update selectedModule in RTDB", e)
+            Log.w(TAG, "Failed to update selectedCourse in RTDB", e)
             Result.failure(e)
         }
     }

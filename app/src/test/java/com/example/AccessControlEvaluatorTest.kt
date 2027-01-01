@@ -92,4 +92,32 @@ class AccessControlEvaluatorTest {
         assertEquals(AccountStatus.EXPIRED, eval.status)
         assertFalse(eval.canAccessPremiumContent)
     }
+
+    @Test
+    fun `access status approved without explicit expiry grants lifetime premium access`() {
+        val profile = UserProfile(
+            uid = "u6",
+            isApproved = true,
+            subscriptionStatus = "approved",
+            subscriptionExpiresAtMillis = 0L
+        )
+        val eval = AccessControlEvaluator.evaluate(profile, FixedTimeProvider(1_000_000L))
+        assertEquals(AccountStatus.PREMIUM, eval.status)
+        assertTrue(eval.canAccessApp)
+        assertTrue(eval.canAccessPremiumContent)
+    }
+
+    @Test
+    fun `access status blocked restricts access even without boolean flag`() {
+        val profile = UserProfile(
+            uid = "u7",
+            subscriptionStatus = "blocked",
+            demoStartedAtMillis = 1_000_000L,
+            demoExpiresAtMillis = 90_000_000L
+        )
+        val eval = AccessControlEvaluator.evaluate(profile, FixedTimeProvider(2_000_000L))
+        assertEquals(AccountStatus.BLOCKED, eval.status)
+        assertFalse(eval.canAccessApp)
+        assertFalse(eval.canAccessPremiumContent)
+    }
 }

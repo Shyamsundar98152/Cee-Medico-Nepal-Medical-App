@@ -38,9 +38,13 @@ object FirebasePaths {
         "$DAILY_HISTORY/${module.dailyModuleKey}/$dateKey/$uid"
 
     fun userRootPath(uid: String): String = "$USERS/$uid"
+    fun userProfilePath(uid: String): String = "$USERS/$uid/profile"
+    fun userSelectedCoursePath(uid: String): String = "$USERS/$uid/profile/selectedCourse"
+    fun userAccessPath(uid: String): String = "$USERS/$uid/access"
     fun userBookmarksPath(uid: String, module: ExamModule): String = "$USERS/$uid/bookmarks/${module.id}"
-    fun userWrongQuestionsPath(uid: String, module: ExamModule): String = "$USERS/$uid/wrongQuestions/${module.id}"
-    fun userExamHistoryPath(uid: String, module: ExamModule): String = "$USERS/$uid/examHistory/${module.id}"
-    fun userActiveExamPath(uid: String, module: ExamModule): String = "$USERS/$uid/activeExams/${module.id}"
-    fun userDailyActivityPath(uid: String, module: ExamModule): String = "$USERS/$uid/activity/${module.id}"
+    fun userPersonalNotesPath(uid: String, module: ExamModule): String = "$USERS/$uid/personalNotes/${module.id}"
+    fun userWrongQuestionsPath(uid: String, module: ExamModule): String = "$USERS/$uid/revisionQuestions/${module.id}"
+    fun userAttemptedPath(uid: String, module: ExamModule): String = "$USERS/$uid/attempted/${module.id}"
+    fun userExamHistoryPath(uid: String, module: ExamModule): String = "$USERS/$uid/examResults/${module.id}"
+    fun userReviewsPath(uid: String, module: ExamModule): String = "$USERS/$uid/reviews/${module.id}"
 }

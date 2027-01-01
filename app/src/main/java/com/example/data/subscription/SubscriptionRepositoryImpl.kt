@@ -94,12 +94,12 @@ class SubscriptionRepositoryImpl(
                 .setValue(payload)
                 .await()
 
-            // Mark user's pending payment reference without touching approved/expiry fields
-            db.getReference(FirebasePaths.userRootPath(uid)).updateChildren(
+            // Record pending payment metadata under writable users/$uid/profile node
+            db.getReference(FirebasePaths.userProfilePath(uid)).updateChildren(
                 mapOf(
-                    "subscriptionStatus" to "pending",
                     "pendingPaymentId" to requestId,
-                    "pendingPlanName" to plan.title
+                    "pendingPlanName" to plan.title,
+                    "lastPaymentSubmittedAt" to now
                 )
             ).await()
 

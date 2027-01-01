@@ -1,8 +1,10 @@
 package com.example.feature.auth
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -31,6 +33,7 @@ import kotlinx.coroutines.withContext
 
 object GoogleSignInHelper {
     private const val TAG = "GoogleSignInHelper"
+    private const val AUTO_CANCEL_THRESHOLD_MS = 1800L
 
     fun attemptAutoSignIn(
         context: Context,
@@ -140,25 +143,56 @@ object GoogleSignInHelper {
         val clientId = try {
             context.getString(R.string.default_web_client_id)
         } catch (_: Exception) {
-            onAuthError("Google Sign-In configuration missing (default_web_client_id).")
+            signInWithGoogleWeb(context, scope, onAuthSuccess, onAuthCancelled, onAuthError)
             return
         }
 
         scope.launch {
             try {
+                // Recover any pending browser OAuth sign-in result first
+                val pendingTask = Firebase.auth.pendingAuthResult
+                if (pendingTask != null) {
+                    val pendingUser = runCatching { pendingTask.await().user }.getOrNull()
+                    if (pendingUser != null) {
+                        onAuthSuccess(
+                            pendingUser.uid,
+                            pendingUser.email.orEmpty(),
+                            pendingUser.displayName.orEmpty(),
+                            pendingUser.photoUrl?.toString().orEmpty()
+                        )
+                        return@launch
+                    }
+                }
+
                 // 1. Primary native Credential Manager sign-in button flow
+                var userExplicitlyCancelled = false
                 val primaryOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
                 val primaryReq = GetCredentialRequest.Builder()
                     .addCredentialOption(primaryOption)
                     .build()
 
-                val credentialResult = try {
+                val primaryStart = SystemClock.elapsedRealtime()
+                val primaryCred: Credential? = try {
                     credentialManager.getCredential(activity, primaryReq).credential
                 } catch (e: GetCredentialCancellationException) {
-                    throw e
+                    val elapsed = SystemClock.elapsedRealtime() - primaryStart
+                    Log.w(TAG, "Primary Credential Manager cancelled after ${elapsed}ms: ${e.message}")
+                    if (elapsed >= AUTO_CANCEL_THRESHOLD_MS) {
+                        userExplicitlyCancelled = true
+                    }
+                    null
                 } catch (primaryErr: GetCredentialException) {
                     Log.w(TAG, "Primary GetSignInWithGoogleOption failed (${primaryErr.javaClass.simpleName}): ${primaryErr.message}")
-                    // 2. Fallback to GetGoogleIdOption (works on some devices/Play Services builds where SignInWithGoogle fails)
+                    null
+                }
+
+                if (userExplicitlyCancelled) {
+                    onAuthCancelled()
+                    return@launch
+                }
+
+                // 2. Fallback to GetGoogleIdOption if primary did not yield a credential
+                val credentialResult: Credential? = primaryCred ?: run {
                     val secondaryOption = GetGoogleIdOption.Builder()
                         .setFilterByAuthorizedAccounts(false)
                         .setServerClientId(clientId)
@@ -167,14 +201,25 @@ object GoogleSignInHelper {
                     val secondaryReq = GetCredentialRequest.Builder()
                         .addCredentialOption(secondaryOption)
                         .build()
+                    val secondaryStart = SystemClock.elapsedRealtime()
                     try {
                         credentialManager.getCredential(activity, secondaryReq).credential
                     } catch (e: GetCredentialCancellationException) {
-                        throw e
+                        val elapsed = SystemClock.elapsedRealtime() - secondaryStart
+                        Log.w(TAG, "Secondary Credential Manager cancelled after ${elapsed}ms: ${e.message}")
+                        if (elapsed >= AUTO_CANCEL_THRESHOLD_MS) {
+                            userExplicitlyCancelled = true
+                        }
+                        null
                     } catch (secondaryErr: GetCredentialException) {
                         Log.w(TAG, "Secondary GetGoogleIdOption failed (${secondaryErr.javaClass.simpleName}): ${secondaryErr.message}")
                         null
                     }
+                }
+
+                if (userExplicitlyCancelled) {
+                    onAuthCancelled()
+                    return@launch
                 }
 
                 if (credentialResult is CustomCredential &&
@@ -196,45 +241,13 @@ object GoogleSignInHelper {
                     }
                 }
 
-                // 3. Fallback to Firebase Auth web OAuth flow (works even when Play Services has no local account
-                //    or debug SHA-1 Android OAuth client isn't yet registered in Firebase Console)
-                val provider = OAuthProvider.newBuilder("google.com")
-                    .addCustomParameter("prompt", "select_account")
-                    .build()
-
-                val authResult = Firebase.auth
-                    .startActivityForSignInWithProvider(activity, provider)
-                    .await()
-                val user = authResult.user
-                if (user != null) {
-                    onAuthSuccess(
-                        user.uid,
-                        user.email.orEmpty(),
-                        user.displayName.orEmpty(),
-                        user.photoUrl?.toString().orEmpty()
-                    )
-                } else {
-                    onAuthError("Authentication succeeded but user session was empty.")
-                }
-            } catch (e: GetCredentialCancellationException) {
-                Log.w(TAG, "Google Sign-In cancelled or dismissed: ${e.message}", e)
-                onAuthCancelled()
+                // 3. Automatic fallback to Firebase Auth web OAuth flow (works even when Play Services
+                //    Credential Manager fails, auto-cancels due to unregistered debug SHA-1, or has no local account)
+                launchFirebaseGoogleWebOAuth(activity, onAuthSuccess, onAuthCancelled, onAuthError)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FirebaseAuthException) {
-                Log.e(TAG, "Firebase Google Sign-In error [${e.errorCode}]", e)
-                val friendly = when (e.errorCode) {
-                    "ERROR_USER_CANCELLED", "ERROR_WEB_CONTEXT_CANCELED" -> {
-                        onAuthCancelled()
-                        return@launch
-                    }
-                    "ERROR_NETWORK_REQUEST_FAILED" ->
-                        "Network error during Google Sign-In. Please check your internet connection."
-                    "ERROR_OPERATION_NOT_ALLOWED" ->
-                        "Google Sign-In is not enabled in Firebase Authentication settings."
-                    else -> e.localizedMessage ?: "Google Sign-In failed (${e.errorCode})."
-                }
-                onAuthError(friendly)
+                handleFirebaseAuthException(e, onAuthCancelled, onAuthError)
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
                 val msg = e.localizedMessage.orEmpty()
@@ -247,13 +260,100 @@ object GoogleSignInHelper {
         }
     }
 
+    fun signInWithGoogleWeb(
+        context: Context,
+        scope: CoroutineScope,
+        onAuthSuccess: (uid: String, email: String, name: String, photoUrl: String) -> Unit,
+        onAuthCancelled: () -> Unit,
+        onAuthError: (String) -> Unit
+    ) {
+        val activity = context.findActivity() ?: run {
+            onAuthError("Unable to launch Google Sign-In without an Activity context.")
+            return
+        }
+        scope.launch {
+            try {
+                launchFirebaseGoogleWebOAuth(activity, onAuthSuccess, onAuthCancelled, onAuthError)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FirebaseAuthException) {
+                handleFirebaseAuthException(e, onAuthCancelled, onAuthError)
+            } catch (e: Exception) {
+                Log.e(TAG, "Browser Google Sign-In failed", e)
+                val msg = e.localizedMessage.orEmpty()
+                if (msg.contains("cancel", ignoreCase = true)) {
+                    onAuthCancelled()
+                } else {
+                    onAuthError(formatFriendlyCredentialError(e))
+                }
+            }
+        }
+    }
+
+    private suspend fun launchFirebaseGoogleWebOAuth(
+        activity: android.app.Activity,
+        onAuthSuccess: (uid: String, email: String, name: String, photoUrl: String) -> Unit,
+        onAuthCancelled: () -> Unit,
+        onAuthError: (String) -> Unit
+    ) {
+        val pending = Firebase.auth.pendingAuthResult
+        if (pending != null) {
+            val pendingUser = runCatching { pending.await().user }.getOrNull()
+            if (pendingUser != null) {
+                onAuthSuccess(
+                    pendingUser.uid,
+                    pendingUser.email.orEmpty(),
+                    pendingUser.displayName.orEmpty(),
+                    pendingUser.photoUrl?.toString().orEmpty()
+                )
+                return
+            }
+        }
+
+        val provider = OAuthProvider.newBuilder("google.com")
+            .setScopes(listOf("email", "profile"))
+            .addCustomParameter("prompt", "select_account")
+            .build()
+
+        val authResult = Firebase.auth
+            .startActivityForSignInWithProvider(activity, provider)
+            .await()
+        val user = authResult.user
+        if (user != null) {
+            onAuthSuccess(
+                user.uid,
+                user.email.orEmpty(),
+                user.displayName.orEmpty(),
+                user.photoUrl?.toString().orEmpty()
+            )
+        } else {
+            onAuthError("Authentication succeeded but user session was empty.")
+        }
+    }
+
+    private fun handleFirebaseAuthException(
+        e: FirebaseAuthException,
+        onAuthCancelled: () -> Unit,
+        onAuthError: (String) -> Unit
+    ) {
+        Log.e(TAG, "Firebase Google Sign-In error [${e.errorCode}]", e)
+        when (e.errorCode) {
+            "ERROR_USER_CANCELLED", "ERROR_WEB_CONTEXT_CANCELED" -> onAuthCancelled()
+            "ERROR_NETWORK_REQUEST_FAILED" ->
+                onAuthError("Network error during Google Sign-In. Please check your internet connection.")
+            "ERROR_OPERATION_NOT_ALLOWED" ->
+                onAuthError("Google Sign-In is not enabled in Firebase Authentication settings.")
+            else -> onAuthError(e.localizedMessage ?: "Google Sign-In failed (${e.errorCode}).")
+        }
+    }
+
     private fun formatFriendlyCredentialError(e: Exception): String {
         val raw = e.localizedMessage.orEmpty()
         return when {
             e is NoCredentialException || raw.contains("28444") || raw.contains("Developer console", ignoreCase = true) ->
-                "No Google account or SHA-1 OAuth match was found on this device. Please ensure a Google account is available and retry."
+                "No Google account or SHA-1 OAuth match was found on this device. Try 'Sign in via Browser (Google)' below."
             e is GetCredentialUnsupportedException || e is GetCredentialProviderConfigurationException ->
-                "Google Sign-In service is unavailable on this device/emulator. Ensure Google Play Services or a web browser is available."
+                "Native Google Sign-In is unavailable on this device. Use 'Sign in via Browser (Google)' below."
             raw.isNotBlank() -> raw
             else -> "Google Sign-In failed. Please try again."
         }

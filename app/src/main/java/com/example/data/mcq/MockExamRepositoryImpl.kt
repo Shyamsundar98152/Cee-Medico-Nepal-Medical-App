@@ -72,22 +72,6 @@ class MockExamRepositoryImpl(
     override suspend fun saveExamProgress(uid: String, state: ActiveMockExamState) {
         val updated = state.copy(lastSavedAtMillis = System.currentTimeMillis())
         mockExamDao.upsertActiveExam(updated.toEntity(uid))
-        try {
-            val module = ExamModule.fromId(state.config.moduleId)
-            val progressMap = mapOf(
-                "sessionId" to updated.sessionId,
-                "currentIndex" to updated.currentIndex,
-                "remainingSeconds" to updated.remainingSeconds,
-                "selectedAnswers" to updated.selectedAnswers,
-                "markedForReview" to updated.markedForReview.toList(),
-                "lastSavedAtMillis" to updated.lastSavedAtMillis
-            )
-            firebaseService.database
-                .getReference(FirebasePaths.userActiveExamPath(uid, module))
-                .setValue(progressMap)
-        } catch (e: Exception) {
-            Log.d(TAG, "Deferred remote exam auto-save (offline or restricted): ${e.message}")
-        }
     }
 
     override suspend fun submitMockExam(
@@ -212,8 +196,6 @@ class MockExamRepositoryImpl(
             db.getReference("${FirebasePaths.userExamHistoryPath(uid, module)}/${result.attemptId}")
                 .setValue(historyPayload).await()
 
-            db.getReference(FirebasePaths.userActiveExamPath(uid, module)).removeValue()
-
             val leaderboardPayload = mapOf(
                 "userId" to uid,
                 "displayName" to profile.name.ifBlank { "Student" },
@@ -246,10 +228,6 @@ class MockExamRepositoryImpl(
 
     override suspend fun discardActiveExam(uid: String, sessionId: String, module: ExamModule) {
         mockExamDao.deleteActiveExam(sessionId)
-        try {
-            firebaseService.database.getReference(FirebasePaths.userActiveExamPath(uid, module)).removeValue()
-        } catch (_: Exception) {
-        }
     }
 
     override fun observeExamHistory(uid: String, module: ExamModule): Flow<List<MockExamResult>> {

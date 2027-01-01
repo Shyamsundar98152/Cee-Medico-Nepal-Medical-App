@@ -68,6 +68,24 @@ class ProgressRepositoryImpl(
         )
 
         val module = ExamModule.fromId(question.moduleId)
+        try {
+            firebaseService.database
+                .getReference("${FirebasePaths.userAttemptedPath(uid, module)}/${question.id}")
+                .setValue(
+                    mapOf(
+                        "questionId" to question.id,
+                        "subject" to question.subject,
+                        "chapter" to question.chapter,
+                        "selectedIndex" to (selectedIndex ?: -1),
+                        "isCorrect" to isCorrect,
+                        "isSkipped" to isSkipped,
+                        "dateKey" to dateKey,
+                        "attemptedAtMillis" to now
+                    )
+                )
+        } catch (_: Exception) {
+        }
+
         val wrongId = "${uid}_${question.moduleId}_${question.id}"
         if (!isCorrect) {
             val existing = progressDao.getWrongQuestion(wrongId)
@@ -133,13 +151,28 @@ class ProgressRepositoryImpl(
 
     override suspend fun updateBookmarkNote(uid: String, bookmarkId: String, note: String) {
         val existing = progressDao.getBookmark(bookmarkId) ?: return
+        val now = System.currentTimeMillis()
+        val module = ExamModule.fromId(existing.moduleId)
         val updated = existing.copy(
             personalNote = note,
-            updatedAtMillis = System.currentTimeMillis(),
+            updatedAtMillis = now,
             syncedToServer = false
         )
         progressDao.upsertBookmark(updated)
-        syncBookmarkOrQueue(uid, ExamModule.fromId(updated.moduleId), updated)
+        syncBookmarkOrQueue(uid, module, updated)
+        try {
+            firebaseService.database
+                .getReference("${FirebasePaths.userPersonalNotesPath(uid, module)}/$bookmarkId")
+                .setValue(
+                    mapOf(
+                        "targetId" to existing.targetId,
+                        "targetType" to existing.targetType,
+                        "note" to note,
+                        "updatedAtMillis" to now
+                    )
+                )
+        } catch (_: Exception) {
+        }
     }
 
     override suspend fun removeBookmark(uid: String, module: ExamModule, bookmarkId: String) {
@@ -165,13 +198,28 @@ class ProgressRepositoryImpl(
 
     override suspend fun updateWrongQuestionNote(uid: String, wrongId: String, note: String) {
         val existing = progressDao.getWrongQuestion(wrongId) ?: return
+        val now = System.currentTimeMillis()
+        val module = ExamModule.fromId(existing.moduleId)
         val updated = existing.copy(
             personalNote = note,
-            lastAttemptedAtMillis = System.currentTimeMillis(),
+            lastAttemptedAtMillis = now,
             syncedToServer = false
         )
         progressDao.upsertWrongQuestion(updated)
-        syncWrongQuestionOrQueue(uid, ExamModule.fromId(updated.moduleId), updated)
+        syncWrongQuestionOrQueue(uid, module, updated)
+        try {
+            firebaseService.database
+                .getReference("${FirebasePaths.userPersonalNotesPath(uid, module)}/$wrongId")
+                .setValue(
+                    mapOf(
+                        "targetId" to existing.questionId,
+                        "targetType" to "revision_question",
+                        "note" to note,
+                        "updatedAtMillis" to now
+                    )
+                )
+        } catch (_: Exception) {
+        }
     }
 
     override suspend fun markWrongQuestionResolved(uid: String, module: ExamModule, wrongId: String) {

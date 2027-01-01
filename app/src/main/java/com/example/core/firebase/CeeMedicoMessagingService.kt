@@ -16,7 +16,7 @@ class CeeMedicoMessagingService : FirebaseMessagingService() {
         try {
             com.google.firebase.database.FirebaseDatabase
                 .getInstance(FirebasePaths.DATABASE_URL)
-                .getReference("${FirebasePaths.USERS}/$uid/fcmToken")
+                .getReference("${FirebasePaths.userProfilePath(uid)}/fcmToken")
                 .setValue(token)
         } catch (e: Exception) {
             Log.w(TAG, "Unable to persist FCM token", e)
