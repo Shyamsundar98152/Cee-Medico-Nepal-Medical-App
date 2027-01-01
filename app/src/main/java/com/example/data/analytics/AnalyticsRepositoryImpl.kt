@@ -57,8 +57,13 @@ class AnalyticsRepositoryImpl(
                 0.0
             }
 
-            val totalStudyMinutes = results.sumOf { it.timeTakenSeconds } / 60L +
-                (attempts.size / 2L)
+            val totalStudySeconds = results.sumOf { it.timeTakenSeconds } + (attempts.size * 30L)
+            val totalStudyMinutes = totalStudySeconds / 60L
+            val avgSecondsPerQuestion = if (totalMcqs > 0) {
+                totalStudySeconds.toDouble() / totalMcqs.toDouble()
+            } else {
+                0.0
+            }
 
             val activityDates = (attempts.map { it.dateKey } +
                 results.map { NepalTime.todayDateKey(it.completedAtMillis) })
@@ -76,8 +81,9 @@ class AnalyticsRepositoryImpl(
                 wrongQuestionsCount = wrongs.size,
                 currentStreakDays = computeStreak(activityDates),
                 totalStudyMinutes = totalStudyMinutes,
+                avgSecondsPerQuestion = avgSecondsPerQuestion,
                 averageExamScorePercentage = avgScore,
-                recentResults = results.take(5)
+                recentResults = results.take(10)
             )
         }
     }
@@ -167,6 +173,7 @@ class AnalyticsRepositoryImpl(
                 chapterAccuracy = chapterAccuracy,
                 strongestSubjects = strongest,
                 weakestSubjects = weakest,
+                recentExamScores = results.take(10),
                 recommendations = recommendations
             )
         }

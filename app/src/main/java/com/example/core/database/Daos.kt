@@ -44,11 +44,20 @@ interface StudyCardDao {
     @Query("SELECT * FROM cached_study_cards WHERE moduleId = :moduleId ORDER BY subject, chapter, title")
     fun observeByModule(moduleId: String): Flow<List<CachedStudyCardEntity>>
 
+    @Query("SELECT * FROM cached_study_cards ORDER BY subject, chapter, title")
+    fun observeAll(): Flow<List<CachedStudyCardEntity>>
+
     @Query("SELECT * FROM cached_study_cards WHERE compositeId = :compositeId LIMIT 1")
     suspend fun getById(compositeId: String): CachedStudyCardEntity?
 
+    @Query("SELECT * FROM cached_study_cards WHERE id = :id LIMIT 1")
+    suspend fun getByCardId(id: String): CachedStudyCardEntity?
+
     @Query("SELECT * FROM cached_study_cards WHERE moduleId = :moduleId AND lastOpenedAtMillis > 0 ORDER BY lastOpenedAtMillis DESC LIMIT 1")
     suspend fun getLastRead(moduleId: String): CachedStudyCardEntity?
+
+    @Query("SELECT MAX(cachedAtMillis) FROM cached_study_cards WHERE moduleId = :moduleId")
+    suspend fun getLatestCachedAt(moduleId: String): Long?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<CachedStudyCardEntity>)

@@ -14,9 +14,11 @@ enum class AccountStatus(val label: String) {
 data class UserProfile(
     val uid: String = "",
     val name: String = "",
+    val publicName: String = "",
     val email: String = "",
     val photoUrl: String = "",
     val selectedModule: ExamModule = ExamModule.NMCLE,
+    val hasSelectedCourseOnServer: Boolean = false,
     val role: String = "student",
     val isBlocked: Boolean = false,
     val blockedReason: String = "",
@@ -30,7 +32,19 @@ data class UserProfile(
     val lastActiveAtMillis: Long = 0L,
     val pendingPaymentId: String = "",
     val pendingPlanName: String = ""
-)
+) {
+    fun effectivePublicName(): String {
+        val chosen = publicName.trim()
+        val fallback = name.trim()
+        val candidate = chosen.ifBlank { fallback }.ifBlank { "Student" }
+        val sanitized = if (candidate.contains("@")) {
+            candidate.substringBefore("@").ifBlank { "Student" }
+        } else {
+            candidate
+        }
+        return sanitized.take(24)
+    }
+}
 
 data class AccessEvaluation(
     val status: AccountStatus,

@@ -2,6 +2,7 @@ package com.example.core.firebase
 
 import android.util.Log
 import com.example.core.common.NepalTime
+import com.example.core.common.StudyUrlUtils
 import com.example.domain.model.DailyPyqQuiz
 import com.example.domain.model.ExamModule
 import com.example.domain.model.ExamScheduleItem
@@ -12,8 +13,10 @@ import com.example.domain.model.McqQuestion
 import com.example.domain.model.MockExamResult
 import com.example.domain.model.PaymentConfig
 import com.example.domain.model.PaymentRequestRecord
+import com.example.domain.model.SelfTestItem
 import com.example.domain.model.StudyCard
 import com.example.domain.model.StudyImage
+import com.example.domain.model.StudyNoteSection
 import com.example.domain.model.SubjectPerformance
 import com.example.domain.model.UserProfile
 import com.google.firebase.database.DataSnapshot
@@ -74,22 +77,26 @@ object RtdbMapper {
             ?: NepalTime.parseIsoOrDateToMillis(snapshot.readString("createdAt"))
             ?: 0L
 
+        val selectedCourseRaw = profileNode.readString("selectedCourse", "selectedModule", "module")
+            ?: snapshot.readString("selectedCourse", "selectedModule", "module")
+
         return UserProfile(
             uid = uid,
             name = profileNode.readString("name", "displayName", "fullName")
                 ?: snapshot.readString("name", "displayName", "fullName")
                 ?: name,
+            publicName = profileNode.readString("publicName", "leaderboardName")
+                ?: snapshot.readString("publicName", "leaderboardName")
+                ?: "",
             email = profileNode.readString("email")
                 ?: accessNode.readString("email")
                 ?: snapshot.readString("email")
                 ?: email,
-            photoUrl = profileNode.readString("photoUrl", "avatarUrl", "photo")
-                ?: snapshot.readString("photoUrl", "avatarUrl", "photo")
+            photoUrl = profileNode.readString("photoUrl", "photoURL", "avatarUrl", "photo")
+                ?: snapshot.readString("photoUrl", "photoURL", "avatarUrl", "photo")
                 ?: photoUrl,
-            selectedModule = ExamModule.fromId(
-                profileNode.readString("selectedCourse", "selectedModule", "module")
-                    ?: snapshot.readString("selectedCourse", "selectedModule", "module")
-            ),
+            selectedModule = ExamModule.fromId(selectedCourseRaw),
+            hasSelectedCourseOnServer = !selectedCourseRaw.isNullOrBlank(),
             role = profileNode.readString("role")
                 ?: accessNode.readString("role")
                 ?: snapshot.readString("role")
@@ -386,7 +393,7 @@ object RtdbMapper {
         val list = mutableListOf<ExamScheduleItem>()
         for (child in snapshot.children) {
             // Support either direct map of schedule items or module-grouped schedules
-            if (child.hasChild("title") || child.hasChild("startTime") || child.hasChild("date")) {
+            if (child.hasChild("title") || child.hasChild("startTime") || child.hasChild("startAt") || child.hasChild("date")) {
                 parseSingleSchedule(child, null)?.let { list.add(it) }
             } else {
                 val inferredModule = ExamModule.fromId(child.key)
@@ -405,81 +412,142 @@ object RtdbMapper {
         val module = node.readString("module", "examModule")?.let { ExamModule.fromId(it) }
             ?: fallbackModule
             ?: ExamModule.NMCLE
-        val startMillis = node.readLong("startTimeMillis", "startTimestamp", "startTime")
-            ?: NepalTime.parseIsoOrDateToMillis(node.readString("startTime", "dateTime", "date"))
+        val startMillis = node.readLong("startTimeMillis", "startTimestamp", "startTime", "startAt")
+            ?: NepalTime.parseIsoOrDateToMillis(node.readString("startTime", "startAt", "dateTime", "date"))
             ?: 0L
-        val durationMin = node.readInt("durationMinutes", "duration") ?: 120
-        val endMillis = node.readLong("endTimeMillis", "endTimestamp", "endTime")
-            ?: NepalTime.parseIsoOrDateToMillis(node.readString("endTime"))
+        val durationMin = node.readInt("durationMinutes", "duration") ?: 45
+        val endMillis = node.readLong("endTimeMillis", "endTimestamp", "endTime", "endAt")
+            ?: NepalTime.parseIsoOrDateToMillis(node.readString("endTime", "endAt"))
             ?: if (startMillis > 0L) startMillis + durationMin * 60_000L else 0L
 
         return ExamScheduleItem(
             id = node.key ?: title.hashCode().toString(),
             title = title,
             module = module,
+            subjectFilter = node.readString("subject") ?: "",
             dateDisplay = node.readString("date") ?: NepalTime.formatDateOnly(startMillis),
             startTimeMillis = startMillis,
             endTimeMillis = endMillis,
             durationMinutes = durationMin,
-            questionCount = node.readInt("questionCount", "totalQuestions") ?: 200,
+            questionCount = node.readInt("questionCount", "totalQuestions", "count") ?: 50,
             instructions = node.readString("instructions", "description")
                 ?: "Negative marking applies as configured. Ensure stable power before starting.",
             isWeeklyMock = node.readBoolean("isWeeklyMock", "weekly") ?: false,
+            allowReattempt = node.readBoolean("allowReattempt", "allowRetake") ?: false,
             markingScheme = MarkingScheme(
-                correctMarks = node.readDouble("correctMarks") ?: 1.0,
-                negativeMarks = node.readDouble("negativeMarks") ?: 0.25,
+                correctMarks = node.readDouble("correctMarks", "pos") ?: 1.0,
+                negativeMarks = node.readDouble("negativeMarks", "neg") ?: 0.25,
                 unansweredMarks = 0.0
             )
         )
     }
 
-    fun parseStudyCards(snapshot: DataSnapshot, module: ExamModule): List<StudyCard> {
+    fun parseStudyCards(
+        snapshot: DataSnapshot,
+        moduleId: String = StudyCard.GLOBAL_MODULE_ID
+    ): List<StudyCard> {
         if (!snapshot.exists()) return emptyList()
         val out = mutableListOf<StudyCard>()
-        extractStudyCardsRecursive(snapshot, module, emptyList(), out)
-        return out.distinctBy { it.id }
+        extractStudyCardsRecursive(snapshot, moduleId, emptyList(), out)
+        return out
+            .distinctBy { it.id }
+            .sortedWith(compareBy({ it.subject.lowercase() }, { it.chapter.lowercase() }, { it.title.lowercase() }))
     }
+
+    fun parseStudyCards(snapshot: DataSnapshot, module: ExamModule): List<StudyCard> =
+        parseStudyCards(snapshot, module.id)
 
     private fun extractStudyCardsRecursive(
         node: DataSnapshot,
-        module: ExamModule,
+        moduleId: String,
         path: List<String>,
         out: MutableList<StudyCard>
     ) {
         if (!node.exists()) return
-        val looksLikeCard = node.hasChild("title") || node.hasChild("definitions") ||
-            node.hasChild("importantPoints") || node.hasChild("examPearls") || node.hasChild("content")
-        if (looksLikeCard) {
-            val subject = node.readString("subject") ?: path.getOrNull(0) ?: "General"
-            val chapter = node.readString("chapter") ?: path.getOrNull(1) ?: "Core"
-            val topic = node.readString("topic") ?: path.getOrNull(2) ?: (node.key ?: "Topic")
+        val looksLikeCard = path.size >= 3 ||
+            node.hasChild("title") || node.hasChild("definitions") ||
+            node.hasChild("importantPoints") || node.hasChild("examPearls") ||
+            node.hasChild("learningObjectives") || node.hasChild("quickRevision") ||
+            node.hasChild("noteSections") || node.hasChild("notesSections") ||
+            node.hasChild("clinicalPearls") || node.hasChild("flashcards") ||
+            node.hasChild("selfTest") || node.hasChild("notes") ||
+            node.hasChild("summary") || node.hasChild("content")
+
+        // Ensure a subject or chapter container isn't misidentified if its children are topics
+        val hasTopicChildren = path.size < 3 && !node.hasChild("title") &&
+            !node.hasChild("noteSections") && !node.hasChild("quickRevision") &&
+            !node.hasChild("flashcards") && !node.hasChild("selfTest") &&
+            !node.hasChild("summary") && !node.hasChild("definitions") &&
+            node.childrenCount > 0 && node.children.any { it.hasChild("title") || it.hasChild("noteSections") || it.hasChild("flashcards") || it.hasChild("quickRevision") || it.hasChild("summary") }
+
+        if (looksLikeCard && !hasTopicChildren) {
+            val subjectKey = path.getOrNull(0) ?: node.readString("subject") ?: "General"
+            val chapterKey = path.getOrNull(1) ?: node.readString("chapter") ?: "Core"
+            val topicKey = path.getOrNull(2) ?: node.key ?: "Topic"
+
+            val subject = node.readString("subject") ?: subjectKey
+            val chapter = node.readString("chapter") ?: chapterKey
+            val topic = node.readString("topic") ?: topicKey
             val title = node.readString("title", "topicTitle", "name") ?: topic
-            val images = node.child("images").children.mapNotNull { imgNode ->
-                val url = imgNode.readString("url", "imageUrl", "src") ?: imgNode.getValue(String::class.java)
-                if (url.isNullOrBlank()) null
-                else StudyImage(
-                    url = url,
-                    caption = imgNode.readString("caption", "title") ?: "",
-                    category = imgNode.readString("category", "type") ?: "",
-                    attribution = imgNode.readString("attribution", "source") ?: ""
-                )
+            val cardId = "${subjectKey}_${chapterKey}_${topicKey}"
+
+            val media = parseNormalizedStudyMedia(node)
+
+            val metaNode = node.child("metadata")
+            val topicType = metaNode.readString("topicType") ?: node.readString("topicType") ?: ""
+            val metaSource = metaNode.readString("source") ?: node.readString("source") ?: ""
+            val tags = metaNode.readStringList("tags").ifEmpty { node.readStringList("tags") }
+
+            val noteSections = parseNoteSections(
+                node.child("noteSections").takeIf { it.exists() }
+                    ?: node.child("notesSections").takeIf { it.exists() }
+                    ?: node.child("sections").takeIf { it.exists() }
+            )
+            val notesText = if (node.child("notes").exists() && node.child("notes").value is String) {
+                node.readString("notes") ?: ""
+            } else {
+                ""
             }
+
             val flashcards = node.child("flashcards").children.mapNotNull { fc ->
                 val front = fc.readString("front", "question", "q") ?: return@mapNotNull null
                 val back = fc.readString("back", "answer", "a") ?: return@mapNotNull null
-                FlashcardItem(front = front, back = back)
+                val hint = fc.readString("hint") ?: ""
+                FlashcardItem(front = front, back = back, hint = hint)
             }
+
+            val selfTest = node.child("selfTest").children.mapNotNull { q ->
+                val question = q.readString("question", "q") ?: return@mapNotNull null
+                val answer = q.readString("answer", "a") ?: ""
+                val explanation = q.readString("explanation", "exp", "rationale") ?: ""
+                SelfTestItem(question = question, answer = answer, explanation = explanation)
+            }
+
+            val pearls = node.readStringList("clinicalPearls", "pearls", "examPearls", "highYield")
+
             out.add(
                 StudyCard(
-                    id = node.readString("id") ?: (path + (node.key ?: title)).joinToString("_"),
-                    moduleId = module.id,
+                    id = node.readString("id") ?: cardId,
+                    moduleId = moduleId,
+                    subjectKey = subjectKey,
+                    chapterKey = chapterKey,
+                    topicKey = topicKey,
                     subject = subject,
                     chapter = chapter,
                     topic = topic,
                     title = title,
                     subheading = node.readString("subheading", "subtitle") ?: "",
+                    summary = node.readString("summary") ?: "",
+                    difficulty = node.readString("difficulty") ?: "",
+                    topicType = topicType,
+                    tags = tags,
+                    learningObjectives = node.readStringList("learningObjectives", "objectives"),
+                    quickRevision = node.readStringList("quickRevision", "keyPoints"),
+                    noteSections = noteSections,
+                    notesText = notesText,
+                    clinicalPearls = pearls,
                     definitions = node.readStringList("definitions", "definition"),
-                    importantPoints = node.readStringList("importantPoints", "points", "keyPoints", "content"),
+                    importantPoints = node.readStringList("importantPoints", "points", "content"),
                     classification = node.readStringList("classification", "classifications"),
                     drugExamples = node.readStringList("drugExamples", "drugs"),
                     clinicalCorrelations = node.readStringList("clinicalCorrelations", "clinical"),
@@ -487,12 +555,14 @@ object RtdbMapper {
                     diagnosis = node.readString("diagnosis") ?: "",
                     investigations = node.readStringList("investigations"),
                     management = node.readStringList("management", "treatment"),
-                    examPearls = node.readStringList("examPearls", "pearls", "highYield"),
+                    examPearls = pearls,
                     mnemonics = node.readStringList("mnemonics", "mnemonic"),
                     flashcards = flashcards,
+                    selfTest = selfTest,
+                    references = node.readStringList("references"),
                     selfAssessmentQuestionIds = node.readStringList("selfAssessmentQuestionIds", "questionIds"),
-                    images = images,
-                    source = node.readString("source") ?: "",
+                    images = media,
+                    source = metaSource,
                     updatedAtMillis = node.readLong("updatedAt", "updatedAtMillis") ?: 0L
                 )
             )
@@ -501,8 +571,143 @@ object RtdbMapper {
 
         for (child in node.children) {
             val key = child.key ?: continue
-            extractStudyCardsRecursive(child, module, path + key, out)
+            extractStudyCardsRecursive(child, moduleId, path + key, out)
         }
+    }
+
+    private fun parseNoteSections(sectionsNode: DataSnapshot?): List<StudyNoteSection> {
+        if (sectionsNode == null || !sectionsNode.exists()) return emptyList()
+        return sectionsNode.children.mapNotNull { sec ->
+            val heading = sec.readString("heading", "title") ?: "Notes"
+            val content = sec.readString("content", "body", "text") ?: ""
+            val points = sec.readStringList("points", "bullets")
+            if (content.isBlank() && points.isEmpty() && heading == "Notes") return@mapNotNull null
+            StudyNoteSection(heading = heading, content = content, points = points)
+        }
+    }
+
+    private fun parseNormalizedStudyMedia(topicNode: DataSnapshot): List<StudyImage> {
+        val rawNodes = mutableListOf<Any>()
+
+        val mediaNode = topicNode.child("media")
+        if (mediaNode.exists()) {
+            mediaNode.children.forEach { rawNodes.add(it) }
+        }
+        listOf("images", "imageUrls", "diagrams").forEach { key ->
+            val legacy = topicNode.child(key)
+            if (legacy.exists()) {
+                legacy.children.forEach { child ->
+                    if (child.childrenCount > 0) {
+                        rawNodes.add(child)
+                    } else {
+                        child.value?.toString()?.takeIf { it.isNotBlank() }?.let { rawNodes.add(it) }
+                    }
+                }
+            }
+        }
+        topicNode.readString("imageUrl")?.let { url ->
+            rawNodes.add(mapOf("url" to url, "caption" to (topicNode.readString("imageCaption") ?: "")))
+        }
+        topicNode.readString("diagramUrl")?.let { url ->
+            rawNodes.add(mapOf("url" to url, "caption" to (topicNode.readString("diagramCaption") ?: "")))
+        }
+
+        val seen = mutableSetOf<String>()
+        val parsed = mutableListOf<StudyImage>()
+
+        rawNodes.forEachIndexed { idx, entry ->
+            when (entry) {
+                is String -> {
+                    val norm = StudyUrlUtils.normalizeImageUrl(entry)
+                    if (norm.isNotBlank()) {
+                        val key = "$norm|topic||"
+                        if (seen.add(key)) {
+                            parsed.add(
+                                StudyImage(
+                                    id = "media_$idx",
+                                    type = if (StudyUrlUtils.isYouTubeUrl(norm)) "video" else "image",
+                                    url = norm,
+                                    placement = "topic",
+                                    alt = "Study diagram",
+                                    order = idx
+                                )
+                            )
+                        }
+                    }
+                }
+                is Map<*, *> -> {
+                    val rawUrl = entry["url"]?.toString()?.trim().orEmpty()
+                    val norm = StudyUrlUtils.normalizeImageUrl(rawUrl)
+                    if (norm.isNotBlank()) {
+                        val cap = entry["caption"]?.toString()?.trim().orEmpty()
+                        val key = "$norm|topic||"
+                        if (seen.add(key)) {
+                            parsed.add(
+                                StudyImage(
+                                    id = "media_$idx",
+                                    type = if (StudyUrlUtils.isYouTubeUrl(norm)) "video" else "image",
+                                    url = norm,
+                                    caption = cap,
+                                    alt = cap.ifBlank { "Study diagram" },
+                                    placement = "topic",
+                                    order = idx
+                                )
+                            )
+                        }
+                    }
+                }
+                is DataSnapshot -> {
+                    val rawUrl = entry.readString("url", "imageUrl", "src")
+                        ?: entry.value?.toString()?.takeIf { entry.childrenCount == 0L }
+                    val norm = StudyUrlUtils.normalizeImageUrl(rawUrl)
+                    if (norm.isNotBlank()) {
+                        val placementNode = entry.child("placement")
+                        val placementIsObject = placementNode.exists() && placementNode.childrenCount > 0
+                        val afterSection = (if (placementIsObject) placementNode.readString("afterSection") else null)
+                            ?: entry.readString("afterSection")
+                            ?: ""
+                        var placement = (if (!placementIsObject) entry.readString("placement", "section") else null)
+                            ?: entry.readString("section")
+                            ?: "topic"
+                        placement = placement.trim().lowercase()
+                        if (afterSection.isNotBlank()) placement = "after-section"
+
+                        val placementIndex = entry.readInt("placementIndex")
+                        val orderVal = (if (placementIsObject) placementNode.readInt("order") else null)
+                            ?: entry.readInt("order")
+                            ?: idx
+                        val rawType = (entry.readString("mediaType", "type") ?: "image").lowercase()
+                        val finalType = if (rawType == "video" || StudyUrlUtils.isYouTubeUrl(norm)) "video" else rawType
+
+                        val key = "$norm|$placement|$afterSection|${placementIndex?.toString() ?: ""}"
+                        if (seen.add(key)) {
+                            val title = entry.readString("title") ?: ""
+                            val caption = entry.readString("caption", "title", "altText", "alt") ?: ""
+                            parsed.add(
+                                StudyImage(
+                                    id = entry.readString("id") ?: "media_$idx",
+                                    type = finalType,
+                                    url = norm,
+                                    fallbackUrl = StudyUrlUtils.normalizeImageUrl(entry.readString("fallbackUrl")),
+                                    sourcePage = StudyUrlUtils.normalizeImageUrl(entry.readString("sourcePage")),
+                                    category = entry.readString("category") ?: "",
+                                    caption = caption,
+                                    title = title,
+                                    description = entry.readString("description") ?: "",
+                                    alt = entry.readString("altText", "alt") ?: caption.ifBlank { title.ifBlank { "Study diagram" } },
+                                    placement = placement,
+                                    afterSection = afterSection,
+                                    placementIndex = placementIndex,
+                                    attribution = entry.readString("attribution", "source") ?: "",
+                                    order = orderVal
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return parsed.sortedBy { it.order }
     }
 
     fun parseLeaderboard(snapshot: DataSnapshot, currentUserId: String): List<LeaderboardEntry> {
@@ -565,22 +770,32 @@ object RtdbMapper {
                     selectedAnswers[qId] = ansVal
                 }
                 val questionIds = child.child("questionIds").children.mapNotNull { it.value?.toString() }
+                val moduleStr = child.readString("moduleId", "module") ?: ExamModule.NMCLE.id
+                val totalQ = child.readInt("totalQuestions", "total") ?: 0
+                val correct = child.readInt("correctCount", "correct") ?: 0
+                val wrong = child.readInt("incorrectCount", "wrong") ?: 0
+                val skipped = child.readInt("unansweredCount", "skipped") ?: 0
+                val marks = child.readDouble("totalScore", "marks") ?: 0.0
+                val maxMarks = child.readDouble("maxScore", "maxMarks") ?: totalQ.toDouble()
+                val acc = child.readDouble("accuracyPercentage", "accuracy") ?: 0.0
+                val pct = child.readDouble("percentage")
+                    ?: if (maxMarks > 0.0) (marks * 100.0 / maxMarks).coerceIn(0.0, 100.0) else acc
                 results.add(
                     MockExamResult(
                         attemptId = child.readString("attemptId") ?: child.key ?: "",
-                        examId = child.readString("examId") ?: "",
+                        examId = child.readString("examId", "scheduleId") ?: "",
                         title = child.readString("title") ?: "Mock Examination",
-                        moduleId = child.readString("moduleId") ?: ExamModule.NMCLE.id,
-                        totalQuestions = child.readInt("totalQuestions") ?: 0,
-                        correctCount = child.readInt("correctCount") ?: 0,
-                        incorrectCount = child.readInt("incorrectCount") ?: 0,
-                        unansweredCount = child.readInt("unansweredCount") ?: 0,
-                        totalScore = child.readDouble("totalScore") ?: 0.0,
-                        maxScore = child.readDouble("maxScore") ?: 0.0,
-                        percentage = child.readDouble("percentage") ?: 0.0,
-                        accuracyPercentage = child.readDouble("accuracyPercentage") ?: 0.0,
-                        timeTakenSeconds = child.readLong("timeTakenSeconds") ?: 0L,
-                        completedAtMillis = child.readLong("completedAtMillis") ?: 0L,
+                        moduleId = ExamModule.fromId(moduleStr).id,
+                        totalQuestions = totalQ,
+                        correctCount = correct,
+                        incorrectCount = wrong,
+                        unansweredCount = skipped,
+                        totalScore = marks,
+                        maxScore = maxMarks,
+                        percentage = pct,
+                        accuracyPercentage = acc,
+                        timeTakenSeconds = child.readLong("timeTakenSeconds", "durationSec") ?: 0L,
+                        completedAtMillis = child.readLong("completedAtMillis", "submittedAt") ?: 0L,
                         isDailyPyq = child.readBoolean("isDailyPyq") ?: false,
                         dailyDateKey = child.readString("dailyDateKey") ?: "",
                         subjectBreakdown = breakdown,

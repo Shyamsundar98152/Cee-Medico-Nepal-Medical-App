@@ -22,15 +22,31 @@ enum class ThemeMode(val label: String) {
 }
 
 enum class AccentPreset(val label: String, val hex: Long) {
-    OCEAN_BLUE("CEE Ocean", 0xFF0284C7),
-    MEDICAL_TEAL("Clinical Teal", 0xFF0D9488),
-    INDIGO_NAVY("Academic Indigo", 0xFF2563EB)
+    DEFAULT("Default colours", 0xFF0284C7),
+    OCEAN("Ocean", 0xFF0891B2),
+    EMERALD("Emerald", 0xFF059669),
+    LAVENDER("Lavender", 0xFF7C3AED),
+    MIDNIGHT("Midnight", 0xFF6366F1),
+    HIGH_CONTRAST("High contrast", 0xFF38BDF8),
+    FOLLOW_DEVICE("Follow device", 0xFF0284C7);
+
+    companion object {
+        fun fromStored(raw: String?): AccentPreset {
+            return when (raw) {
+                "OCEAN_BLUE" -> DEFAULT
+                "MEDICAL_TEAL" -> EMERALD
+                "INDIGO_NAVY" -> MIDNIGHT
+                else -> entries.firstOrNull { it.name == raw } ?: DEFAULT
+            }
+        }
+    }
 }
 
 data class UserSettings(
     val selectedModule: ExamModule = ExamModule.NMCLE,
+    val hasSelectedCourse: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentPreset: AccentPreset = AccentPreset.OCEAN_BLUE,
+    val accentPreset: AccentPreset = AccentPreset.DEFAULT,
     val readerFontScale: Float = 1.0f,
     val notifyDailyPyq: Boolean = true,
     val notifyExamSchedule: Boolean = true,
@@ -44,6 +60,7 @@ data class UserSettings(
 class UserPreferencesDataStore(private val context: Context) {
     private object Keys {
         val SELECTED_MODULE = stringPreferencesKey("selected_module")
+        val HAS_SELECTED_COURSE = booleanPreferencesKey("has_selected_course")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
         val READER_FONT_SCALE = floatPreferencesKey("reader_font_scale")
@@ -59,10 +76,10 @@ class UserPreferencesDataStore(private val context: Context) {
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         UserSettings(
             selectedModule = ExamModule.fromId(prefs[Keys.SELECTED_MODULE]),
+            hasSelectedCourse = prefs[Keys.HAS_SELECTED_COURSE] ?: false,
             themeMode = ThemeMode.entries.firstOrNull { it.name == prefs[Keys.THEME_MODE] }
                 ?: ThemeMode.SYSTEM,
-            accentPreset = AccentPreset.entries.firstOrNull { it.name == prefs[Keys.ACCENT_PRESET] }
-                ?: AccentPreset.OCEAN_BLUE,
+            accentPreset = AccentPreset.fromStored(prefs[Keys.ACCENT_PRESET]),
             readerFontScale = prefs[Keys.READER_FONT_SCALE] ?: 1.0f,
             notifyDailyPyq = prefs[Keys.NOTIFY_DAILY_PYQ] ?: true,
             notifyExamSchedule = prefs[Keys.NOTIFY_EXAM_SCHEDULE] ?: true,
@@ -74,8 +91,11 @@ class UserPreferencesDataStore(private val context: Context) {
         )
     }
 
-    suspend fun setSelectedModule(module: ExamModule) {
-        context.dataStore.edit { it[Keys.SELECTED_MODULE] = module.id }
+    suspend fun setSelectedModule(module: ExamModule, markChosen: Boolean = true) {
+        context.dataStore.edit {
+            it[Keys.SELECTED_MODULE] = module.id
+            if (markChosen) it[Keys.HAS_SELECTED_COURSE] = true
+        }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -83,7 +103,14 @@ class UserPreferencesDataStore(private val context: Context) {
     }
 
     suspend fun setAccentPreset(preset: AccentPreset) {
-        context.dataStore.edit { it[Keys.ACCENT_PRESET] = preset.name }
+        context.dataStore.edit {
+            it[Keys.ACCENT_PRESET] = preset.name
+            when (preset) {
+                AccentPreset.MIDNIGHT, AccentPreset.HIGH_CONTRAST -> it[Keys.THEME_MODE] = ThemeMode.DARK.name
+                AccentPreset.FOLLOW_DEVICE -> it[Keys.THEME_MODE] = ThemeMode.SYSTEM.name
+                else -> {}
+            }
+        }
     }
 
     suspend fun setReaderFontScale(scale: Float) {

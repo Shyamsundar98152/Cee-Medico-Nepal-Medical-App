@@ -30,6 +30,7 @@ data class ActivePracticeState(
     val revealedQuestionIds: Set<String> = emptySet(),
     val eliminatedOptions: Map<String, Set<Int>> = emptyMap(),
     val bookmarkedIds: Set<String> = emptySet(),
+    val flaggedIds: Set<String> = emptySet(),
     val notesByQuestion: Map<String, String> = emptyMap(),
     val isCompleted: Boolean = false
 )
@@ -49,6 +50,9 @@ class PracticeViewModel(
 
     private val _activeSession = MutableStateFlow<ActivePracticeState?>(null)
     val activeSession: StateFlow<ActivePracticeState?> = _activeSession.asStateFlow()
+
+    private val _flagMessage = MutableStateFlow<String?>(null)
+    val flagMessage: StateFlow<String?> = _flagMessage.asStateFlow()
 
     private val _browseFilter = MutableStateFlow<Triple<String?, String?, Boolean>>(Triple(null, null, false))
 
@@ -186,6 +190,23 @@ class PracticeViewModel(
         )
     }
 
+    fun jumpToQuestion(index: Int) {
+        val current = _activeSession.value ?: return
+        if (index !in current.questions.indices || index == current.currentIndex) return
+        val prevQ = current.questions.getOrNull(current.currentIndex)
+        if (index > current.currentIndex && prevQ != null && !current.selectedAnswers.containsKey(prevQ.id)) {
+            viewModelScope.launch {
+                container.progressRepository.recordMcqAttempt(
+                    uid = currentUserId,
+                    question = prevQ,
+                    selectedIndex = null,
+                    isSkipped = true
+                )
+            }
+        }
+        _activeSession.value = current.copy(currentIndex = index)
+    }
+
     fun nextQuestion() {
         val current = _activeSession.value ?: return
         val q = current.questions.getOrNull(current.currentIndex)
@@ -211,6 +232,26 @@ class PracticeViewModel(
         if (current.currentIndex > 0) {
             _activeSession.value = current.copy(currentIndex = current.currentIndex - 1)
         }
+    }
+
+    fun toggleFlag(question: McqQuestion) {
+        val current = _activeSession.value ?: return
+        val nextFlag = question.id !in current.flaggedIds
+        val updatedFlags = if (nextFlag) current.flaggedIds + question.id else current.flaggedIds - question.id
+        _activeSession.value = current.copy(flaggedIds = updatedFlags)
+        viewModelScope.launch {
+            val res = container.progressRepository.flagQuestion(currentUserId, question, nextFlag)
+            _flagMessage.value = res.fold(
+                onSuccess = { flagged ->
+                    if (flagged) "Question flagged for admin review." else "Question flag removed."
+                },
+                onFailure = { err -> err.localizedMessage ?: "Unable to update flag status." }
+            )
+        }
+    }
+
+    fun clearFlagMessage() {
+        _flagMessage.value = null
     }
 
     fun finishSession() {

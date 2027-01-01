@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -97,9 +99,9 @@ fun MoreHubScreen(
         MoreMenuItem("Leaderboard", "Daily, weekly & mock rankings", Icons.Rounded.Leaderboard, onOpenLeaderboard),
         MoreMenuItem("Exam Schedule", "Upcoming weekly mocks in NST", Icons.Rounded.CalendarMonth, onOpenSchedule),
         MoreMenuItem("Exam History", "${session.stats.totalExamsAttempted} completed attempts", Icons.Rounded.History, onOpenHistory),
-        MoreMenuItem("Subscription & eSewa", "Plans starting NPR 199", Icons.Rounded.WorkspacePremium, onOpenSubscription),
+        MoreMenuItem("Subscription & Plans", "Plans starting NPR 199 • WhatsApp & eSewa", Icons.Rounded.WorkspacePremium, onOpenSubscription),
         MoreMenuItem("Profile", session.profile.email.ifBlank { "Student account" }, Icons.Rounded.Person, onOpenProfile),
-        MoreMenuItem("Settings", "Theme, font size, notifications & sync", Icons.Rounded.Settings, onOpenSettings)
+        MoreMenuItem("Settings", "7 Themes, font size, notifications & sync", Icons.Rounded.Settings, onOpenSettings)
     )
 
     LazyColumn(
@@ -149,7 +151,7 @@ fun MoreHubScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     session: SessionState,
@@ -198,7 +200,8 @@ fun SettingsScreen(
                 CeeCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Theme & Appearance", style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Brightness Mode", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ThemeMode.entries.forEach { mode ->
                                 FilterChip(
                                     selected = session.settings.themeMode == mode,
@@ -207,13 +210,14 @@ fun SettingsScreen(
                                 )
                             }
                         }
-                        Text("Accent Color", style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Color Theme (Website Parity)", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             AccentPreset.entries.forEach { preset ->
                                 FilterChip(
                                     selected = session.settings.accentPreset == preset,
                                     onClick = { onAccentPresetChange(preset) },
-                                    label = { Text(preset.label) }
+                                    label = { Text(preset.label) },
+                                    modifier = Modifier.testTag("theme_preset_${preset.name.lowercase()}")
                                 )
                             }
                         }
@@ -284,7 +288,7 @@ fun SettingsScreen(
                             value = studyPathInput,
                             onValueChange = { studyPathInput = it },
                             label = { Text("Custom Study Cards Firebase Path (optional)") },
-                            placeholder = { Text("study_cards") },
+                            placeholder = { Text("study_notes") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )

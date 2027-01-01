@@ -39,6 +39,9 @@ class MockExamViewModel(
     private val _submitError = MutableStateFlow<String?>(null)
     val submitError: StateFlow<String?> = _submitError.asStateFlow()
 
+    private val _flagMessage = MutableStateFlow<String?>(null)
+    val flagMessage: StateFlow<String?> = _flagMessage.asStateFlow()
+
     private var timerJob: Job? = null
     private var activeProfile: UserProfile = UserProfile(uid = currentUserId)
 
@@ -134,6 +137,39 @@ class MockExamViewModel(
         val updated = current.copy(markedForReview = nextMarked)
         _activeExam.value = updated
         persistProgress(updated)
+    }
+
+    fun toggleStrikeOption(questionId: String, optionIndex: Int) {
+        val current = _activeExam.value ?: return
+        val existing = current.eliminatedOptions[questionId].orEmpty()
+        val updatedSet = if (optionIndex in existing) existing - optionIndex else existing + optionIndex
+        _activeExam.value = current.copy(
+            eliminatedOptions = current.eliminatedOptions + (questionId to updatedSet)
+        )
+    }
+
+    fun toggleFlag(question: McqQuestion) {
+        val current = _activeExam.value ?: return
+        val nextFlag = question.id !in current.flaggedQuestionIds
+        val updatedFlags = if (nextFlag) {
+            current.flaggedQuestionIds + question.id
+        } else {
+            current.flaggedQuestionIds - question.id
+        }
+        _activeExam.value = current.copy(flaggedQuestionIds = updatedFlags)
+        viewModelScope.launch {
+            val res = container.progressRepository.flagQuestion(currentUserId, question, nextFlag)
+            _flagMessage.value = res.fold(
+                onSuccess = { flagged ->
+                    if (flagged) "Question flagged for admin review." else "Question flag removed."
+                },
+                onFailure = { err -> err.localizedMessage ?: "Unable to update flag status." }
+            )
+        }
+    }
+
+    fun clearFlagMessage() {
+        _flagMessage.value = null
     }
 
     fun jumpToQuestion(index: Int) {

@@ -3,6 +3,8 @@ package com.example.feature.practice
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,12 +17,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -29,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -52,6 +59,7 @@ import com.example.core.design.CeeEmptyState
 import com.example.core.design.CeeErrorState
 import com.example.core.design.CeeLoadingState
 import com.example.core.design.StatusPill
+import com.example.domain.model.ChapterSummary
 import com.example.domain.model.ExamModule
 import com.example.domain.model.PracticeMode
 import com.example.domain.model.PracticeOrder
@@ -59,6 +67,14 @@ import com.example.domain.model.PracticeSessionConfig
 import com.example.domain.model.SubjectSummary
 import kotlinx.coroutines.launch
 
+enum class PracticeTocSort(val label: String) {
+    BANK_ORDER("Bank Order"),
+    ALPHABETICAL("A–Z"),
+    HIGHEST_PROGRESS("Highest Progress"),
+    MOST_MCQS("Most MCQs")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PracticeHubScreen(
     module: ExamModule,
@@ -73,7 +89,9 @@ fun PracticeHubScreen(
     var selectedMode by remember { mutableStateOf(PracticeMode.INSTANT_FEEDBACK) }
     var selectedOrder by remember { mutableStateOf(PracticeOrder.SEQUENTIAL) }
     var selectedCount by remember { mutableIntStateOf(25) }
-    var expandedSubject by remember { mutableStateOf<String?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var sortMode by remember { mutableStateOf(PracticeTocSort.BANK_ORDER) }
+    var expandedSubjects by remember(module) { mutableStateOf<Set<String>>(emptySet()) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -81,6 +99,35 @@ fun PracticeHubScreen(
     LaunchedEffect(module) {
         viewModel.setModule(module)
     }
+
+    val displayedSubjects = remember(subjects, searchQuery, sortMode) {
+        val q = searchQuery.trim().lowercase()
+        val filtered = if (q.isBlank()) {
+            subjects
+        } else {
+            subjects.mapNotNull { subj ->
+                val subjMatch = subj.name.lowercase().contains(q)
+                val matchingChapters = subj.chapters.filter { chap ->
+                    subjMatch || chap.name.lowercase().contains(q)
+                }
+                if (subjMatch || matchingChapters.isNotEmpty()) {
+                    subj.copy(chapters = if (subjMatch) subj.chapters else matchingChapters)
+                } else {
+                    null
+                }
+            }
+        }
+        when (sortMode) {
+            PracticeTocSort.BANK_ORDER -> filtered
+            PracticeTocSort.ALPHABETICAL -> filtered.sortedBy { it.name.lowercase() }
+            PracticeTocSort.HIGHEST_PROGRESS -> filtered.sortedByDescending {
+                if (it.questionCount > 0) it.completedCount.toFloat() / it.questionCount else 0f
+            }
+            PracticeTocSort.MOST_MCQS -> filtered.sortedByDescending { it.questionCount }
+        }
+    }
+
+    val allExpanded = displayedSubjects.isNotEmpty() && displayedSubjects.all { it.name in expandedSubjects }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SnackbarHost(hostState = snackbarHostState)
@@ -145,10 +192,7 @@ fun PracticeHubScreen(
                     ) {
                         Text("Practice Settings", style = MaterialTheme.typography.titleMedium)
                         Text("Feedback Mode", style = MaterialTheme.typography.labelMedium)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PracticeMode.entries.forEach { mode ->
                                 FilterChip(
                                     selected = selectedMode == mode,
@@ -167,10 +211,7 @@ fun PracticeHubScreen(
                         }
 
                         Text("Order & Question Count", style = MaterialTheme.typography.labelMedium)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PracticeOrder.entries.forEach { ord ->
                                 FilterChip(
                                     selected = selectedOrder == ord,
@@ -178,11 +219,11 @@ fun PracticeHubScreen(
                                     label = { Text(ord.label) }
                                 )
                             }
-                            listOf(25, 50, 100).forEach { count ->
+                            listOf(25, 50, 100, 0).forEach { count ->
                                 FilterChip(
                                     selected = selectedCount == count,
                                     onClick = { selectedCount = count },
-                                    label = { Text("$count") }
+                                    label = { Text(if (count == 0) "All" else "$count") }
                                 )
                             }
                         }
@@ -206,7 +247,13 @@ fun PracticeHubScreen(
                         ) {
                             Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Quick Random Practice ($selectedCount MCQs)")
+                            Text(
+                                if (selectedCount == 0) {
+                                    "Quick Random Practice (All MCQs)"
+                                } else {
+                                    "Quick Random Practice ($selectedCount MCQs)"
+                                }
+                            )
                         }
                     }
                 }
@@ -233,46 +280,118 @@ fun PracticeHubScreen(
                 }
             } else {
                 item {
-                    Text(
-                        text = "Subjects & Chapters (${subjects.size})",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-                items(subjects, key = { it.name }) { subject ->
-                    SubjectHierarchyCard(
-                        subject = subject,
-                        isExpanded = expandedSubject == subject.name,
-                        onToggleExpand = {
-                            expandedSubject = if (expandedSubject == subject.name) null else subject.name
-                        },
-                        onPracticeSubject = {
-                            viewModel.startPracticeSession(
-                                config = PracticeSessionConfig(
-                                    module = module,
-                                    subject = subject.name,
-                                    questionCount = selectedCount,
-                                    order = selectedOrder,
-                                    mode = selectedMode
-                                ),
-                                onReady = onLaunchSession,
-                                onEmpty = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Organized TOC (${displayedSubjects.size} Subjects)",
+                                style = MaterialTheme.typography.titleMedium
                             )
-                        },
-                        onPracticeChapter = { chapterName ->
-                            viewModel.startPracticeSession(
-                                config = PracticeSessionConfig(
-                                    module = module,
-                                    subject = subject.name,
-                                    chapter = chapterName,
-                                    questionCount = selectedCount,
-                                    order = selectedOrder,
-                                    mode = selectedMode
-                                ),
-                                onReady = onLaunchSession,
-                                onEmpty = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                            )
+                            TextButton(
+                                onClick = {
+                                    expandedSubjects = if (allExpanded) {
+                                        emptySet()
+                                    } else {
+                                        displayedSubjects.map { it.name }.toSet()
+                                    }
+                                },
+                                modifier = Modifier.testTag("toggle_expand_all_toc")
+                            ) {
+                                Icon(
+                                    imageVector = if (allExpanded) Icons.Rounded.UnfoldLess else Icons.Rounded.UnfoldMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (allExpanded) "Collapse All" else "Expand All")
+                            }
                         }
-                    )
+
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                    }
+                                }
+                            },
+                            placeholder = { Text("Search subjects or chapters...") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("practice_toc_search")
+                        )
+
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PracticeTocSort.entries.forEach { sort ->
+                                FilterChip(
+                                    selected = sortMode == sort,
+                                    onClick = { sortMode = sort },
+                                    label = { Text(sort.label) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (displayedSubjects.isEmpty()) {
+                    item {
+                        CeeEmptyState(
+                            title = "No Matching Subjects or Chapters",
+                            message = "Try a different keyword or clear the search filter.",
+                            icon = Icons.Rounded.Search,
+                            actionLabel = "Clear Filter",
+                            onAction = { searchQuery = "" }
+                        )
+                    }
+                } else {
+                    items(displayedSubjects, key = { it.name }) { subject ->
+                        val isExpanded = subject.name in expandedSubjects || searchQuery.isNotBlank()
+                        SubjectHierarchyCard(
+                            subject = subject,
+                            isExpanded = isExpanded,
+                            onToggleExpand = {
+                                expandedSubjects = if (subject.name in expandedSubjects) {
+                                    expandedSubjects - subject.name
+                                } else {
+                                    expandedSubjects + subject.name
+                                }
+                            },
+                            onPracticeSubject = {
+                                viewModel.startPracticeSession(
+                                    config = PracticeSessionConfig(
+                                        module = module,
+                                        subject = subject.name,
+                                        questionCount = selectedCount,
+                                        order = selectedOrder,
+                                        mode = selectedMode
+                                    ),
+                                    onReady = onLaunchSession,
+                                    onEmpty = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+                            },
+                            onPracticeChapter = { chapterName ->
+                                viewModel.startPracticeSession(
+                                    config = PracticeSessionConfig(
+                                        module = module,
+                                        subject = subject.name,
+                                        chapter = chapterName,
+                                        questionCount = selectedCount,
+                                        order = selectedOrder,
+                                        mode = selectedMode
+                                    ),
+                                    onReady = onLaunchSession,
+                                    onEmpty = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -292,6 +411,7 @@ private fun SubjectHierarchyCard(
     } else {
         0f
     }
+    val remaining = (subject.questionCount - subject.completedCount).coerceAtLeast(0)
 
     CeeCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -329,7 +449,7 @@ private fun SubjectHierarchyCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StatusPill(
-                    text = "${(completion * 100).toInt()}% done",
+                    text = "${(completion * 100).toInt()}% done • $remaining left",
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -344,32 +464,59 @@ private fun SubjectHierarchyCard(
                 Column(modifier = Modifier.padding(top = 10.dp)) {
                     HorizontalDivider()
                     subject.chapters.forEach { chapter ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = chapter.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "${chapter.questionCount} Qs • ${chapter.completedCount} done • ${chapter.accuracyPercentage.toInt()}% acc",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            TextButton(onClick = { onPracticeChapter(chapter.name) }) {
-                                Text("Practice")
-                            }
-                        }
+                        ChapterProgressRow(
+                            chapter = chapter,
+                            onPracticeChapter = { onPracticeChapter(chapter.name) }
+                        )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ChapterProgressRow(
+    chapter: ChapterSummary,
+    onPracticeChapter: () -> Unit
+) {
+    val chapProgress = if (chapter.questionCount > 0) {
+        chapter.completedCount.toFloat() / chapter.questionCount.toFloat()
+    } else {
+        0f
+    }
+    val chapLeft = (chapter.questionCount - chapter.completedCount).coerceAtLeast(0)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = chapter.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "${chapter.questionCount} Qs • ${chapter.completedCount} done • $chapLeft left • ${chapter.accuracyPercentage.toInt()}% acc",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = onPracticeChapter) {
+                Text("Practice")
+            }
+        }
+        LinearProgressIndicator(
+            progress = { chapProgress.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

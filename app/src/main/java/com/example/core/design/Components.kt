@@ -1,5 +1,7 @@
 package com.example.core.design
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +27,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,6 +54,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
+import com.example.core.common.StudyUrlUtils
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.ExamModule
 import com.example.domain.model.StudyImage
@@ -390,10 +397,18 @@ fun MedicalAsyncImage(
     url: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Fit
+    contentScale: ContentScale = ContentScale.Fit,
+    fallbackUrl: String = ""
 ) {
+    val primary = remember(url) { StudyUrlUtils.normalizeImageUrl(url).ifBlank { url } }
+    val fallback = remember(fallbackUrl) {
+        val norm = StudyUrlUtils.normalizeImageUrl(fallbackUrl)
+        if (StudyUrlUtils.isLikelyImageUrl(norm)) norm else ""
+    }
+    var activeUrl by remember(primary) { mutableStateOf(primary) }
+
     SubcomposeAsyncImage(
-        model = url,
+        model = activeUrl,
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,
@@ -408,24 +423,28 @@ fun MedicalAsyncImage(
             }
         },
         error = {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Rounded.BrokenImage,
-                        contentDescription = "Image unavailable",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Text(
-                        text = "Image unavailable offline",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            if (fallback.isNotBlank() && activeUrl != fallback) {
+                activeUrl = fallback
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Rounded.BrokenImage,
+                            contentDescription = "Image unavailable",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = "Image unavailable offline",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -437,8 +456,26 @@ fun ZoomableImageDialog(
     image: StudyImage,
     onDismiss: () -> Unit
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    SwipeableImageGalleryDialog(
+        images = listOf(image),
+        initialIndex = 0,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+fun SwipeableImageGalleryDialog(
+    images: List<StudyImage>,
+    initialIndex: Int = 0,
+    onDismiss: () -> Unit
+) {
+    if (images.isEmpty()) return
+    val context = LocalContext.current
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex.coerceIn(0, images.lastIndex),
+        pageCount = { images.size }
+    )
+    val currentImage = images[pagerState.currentPage]
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -449,51 +486,77 @@ fun ZoomableImageDialog(
             color = Color(0xFF020617)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                                scale = nextScale
-                                offset = if (nextScale > 1f) {
-                                    offset + pan
-                                } else {
-                                    Offset.Zero
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    MedicalAsyncImage(
-                        url = image.url,
-                        contentDescription = image.caption.ifBlank { "Clinical diagram" },
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize()
+                ) { page ->
+                    val img = images[page]
+                    var scale by remember(page) { mutableFloatStateOf(1f) }
+                    var offset by remember(page) { mutableStateOf(Offset.Zero) }
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .graphicsLayer(
-                                scaleX = scale,
-                                scaleY = scale,
-                                translationX = offset.x,
-                                translationY = offset.y
-                            ),
-                        contentScale = ContentScale.Fit
-                    )
+                            .pointerInput(page) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                    scale = nextScale
+                                    offset = if (nextScale > 1f) offset + pan else Offset.Zero
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MedicalAsyncImage(
+                            url = img.url,
+                            fallbackUrl = img.fallbackUrl,
+                            contentDescription = img.alt.ifBlank { img.caption.ifBlank { "Clinical diagram" } },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y
+                                ),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                 }
 
-                IconButton(
-                    onClick = onDismiss,
+                Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close viewer",
-                        tint = Color.White
-                    )
+                    if (images.size > 1) {
+                        Surface(
+                            color = Color(0xAA0F172A),
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${images.size}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close viewer",
+                            tint = Color.White
+                        )
+                    }
                 }
 
-                if (image.caption.isNotBlank() || image.attribution.isNotBlank() || image.category.isNotBlank()) {
+                if (currentImage.caption.isNotBlank() || currentImage.attribution.isNotBlank() ||
+                    currentImage.category.isNotBlank() || currentImage.sourcePage.isNotBlank()
+                ) {
                     Surface(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -504,26 +567,50 @@ fun ZoomableImageDialog(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (image.category.isNotBlank()) {
+                            if (currentImage.category.isNotBlank()) {
                                 Text(
-                                    text = image.category.uppercase(),
+                                    text = currentImage.category.uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = CeeColors.AccentBlue
                                 )
                             }
-                            if (image.caption.isNotBlank()) {
+                            if (currentImage.caption.isNotBlank()) {
                                 Text(
-                                    text = image.caption,
+                                    text = currentImage.caption,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White
                                 )
                             }
-                            if (image.attribution.isNotBlank()) {
+                            if (currentImage.attribution.isNotBlank()) {
                                 Text(
-                                    text = "Source: ${image.attribution}",
+                                    text = "Source: ${currentImage.attribution}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFFCBD5E1)
                                 )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (currentImage.url.isNotBlank()) {
+                                    OutlinedButton(onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentImage.url)))
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open Image")
+                                    }
+                                }
+                                if (currentImage.sourcePage.isNotBlank()) {
+                                    OutlinedButton(onClick = {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(currentImage.sourcePage)))
+                                        }
+                                    }) {
+                                        Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Reference")
+                                    }
+                                }
                             }
                         }
                     }

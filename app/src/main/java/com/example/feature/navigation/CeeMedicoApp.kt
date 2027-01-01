@@ -2,11 +2,14 @@ package com.example.feature.navigation
 
 import android.annotation.SuppressLint
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -54,9 +57,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.core.design.CeeCard
 import com.example.core.design.CeeMedicoTheme
 import com.example.data.di.AppContainer
 import com.example.domain.model.AccountStatus
+import com.example.domain.model.ExamModule
 import com.example.feature.analytics.AnalyticsScreen
 import com.example.feature.auth.AuthScreen
 import com.example.feature.auth.BlockedAccessScreen
@@ -396,6 +401,7 @@ private fun AuthenticatedAppShell(
 
                         composable<StudyCardReaderRoute> {
                             StudyCardReaderScreen(
+                                bookmarkModule = session.selectedModule,
                                 viewModel = studyCardsViewModel,
                                 fontScale = session.settings.readerFontScale,
                                 onFontScaleChange = { sessionViewModel.setReaderFontScale(it) },
@@ -512,6 +518,7 @@ private fun AuthenticatedAppShell(
                             SubscriptionScreen(
                                 session = session,
                                 container = container,
+                                onRefreshAccess = { sessionViewModel.syncNow() },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -520,6 +527,10 @@ private fun AuthenticatedAppShell(
                             ProfileScreen(
                                 session = session,
                                 onSelectModule = { sessionViewModel.selectModule(it) },
+                                onUpdatePublicName = { sessionViewModel.updatePublicName(it) },
+                                onRefreshAccess = { sessionViewModel.syncNow() },
+                                onDeleteAccount = { onErr -> sessionViewModel.deleteAccount(onErr) },
+                                onClearActionMessage = { sessionViewModel.clearActionMessage() },
                                 onOpenSubscription = { navController.navigate(SubscriptionRoute) },
                                 onSignOut = performSignOut,
                                 onBack = { navController.popBackStack() }
@@ -550,13 +561,50 @@ private fun AuthenticatedAppShell(
         }
     }
 
+    if (session.needsCourseSelection) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Choose Your Examination Course") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Select your target exam track. Study Cards remain shared globally across all courses, while MCQs, mocks, analytics, and schedules filter to your chosen course.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    ExamModule.entries.forEach { mod ->
+                        CeeCard(
+                            onClick = { sessionViewModel.selectModule(mod) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("first_course_${mod.id}")
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(mod.displayName, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    mod.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { sessionViewModel.selectModule(ExamModule.NMCLE) }) {
+                    Text("Continue with NMCLE")
+                }
+            }
+        )
+    }
+
     if (showSubscriptionPrompt) {
         AlertDialog(
             onDismissRequest = { showSubscriptionPrompt = false },
             title = { Text(session.access.statusBannerTitle) },
             text = {
                 Text(
-                    "${session.access.statusBannerMessage}\n\nYour 1-day free trial has ended or your payment is awaiting verification. Open Subscription & eSewa to activate or check status."
+                    "${session.access.statusBannerMessage}\n\nYour 1-day free trial has ended or your payment is awaiting verification. Open Subscription & Plans to activate via WhatsApp or check status."
                 )
             },
             confirmButton = {
@@ -568,7 +616,7 @@ private fun AuthenticatedAppShell(
                         if (session.access.status == AccountStatus.PENDING) {
                             "Check Status"
                         } else {
-                            "Upgrade via eSewa"
+                            "View Plans"
                         }
                     )
                 }

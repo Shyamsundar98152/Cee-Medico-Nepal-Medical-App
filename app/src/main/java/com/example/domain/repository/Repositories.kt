@@ -9,6 +9,7 @@ import com.example.domain.model.DailyPyqQuiz
 import com.example.domain.model.DashboardStatistics
 import com.example.domain.model.ExamModule
 import com.example.domain.model.ExamScheduleItem
+import com.example.domain.model.LeaderboardBoard
 import com.example.domain.model.LeaderboardEntry
 import com.example.domain.model.LeaderboardPeriod
 import com.example.domain.model.McqQuestion
@@ -33,6 +34,8 @@ interface AuthRepository {
         photoUrl: String
     ): Result<Unit>
     suspend fun updateSelectedModule(uid: String, module: ExamModule): Result<Unit>
+    suspend fun updatePublicName(uid: String, publicName: String): Result<Unit>
+    suspend fun deleteUserAccountData(uid: String): Result<Unit>
     suspend fun signOut()
 }
 
@@ -69,12 +72,13 @@ interface MockExamRepository {
 }
 
 interface StudyCardRepository {
-    fun observeStudyCards(module: ExamModule): Flow<List<StudyCard>>
-    suspend fun refreshStudyCards(module: ExamModule, customPath: String = ""): Result<Int>
-    suspend fun getLastReadCard(module: ExamModule): StudyCard?
-    suspend fun markCardOpened(compositeId: String)
-    suspend fun setCardCompleted(compositeId: String, completed: Boolean)
-    suspend fun saveCardNote(compositeId: String, note: String)
+    fun observeStudyCards(): Flow<List<StudyCard>>
+    suspend fun refreshStudyCards(force: Boolean = false, customPath: String = ""): Result<Int>
+    suspend fun syncStudentStudyProgress(uid: String)
+    suspend fun getLastReadCard(): StudyCard?
+    suspend fun markCardOpened(uid: String, card: StudyCard)
+    suspend fun setCardCompleted(uid: String, card: StudyCard, completed: Boolean)
+    suspend fun saveCardNote(uid: String, card: StudyCard, note: String)
     suspend fun isCardCompleted(compositeId: String): Boolean
     suspend fun getCardNote(compositeId: String): String
 }
@@ -101,6 +105,7 @@ interface ProgressRepository {
     suspend fun removeBookmark(uid: String, module: ExamModule, bookmarkId: String)
     suspend fun updateWrongQuestionNote(uid: String, wrongId: String, note: String)
     suspend fun markWrongQuestionResolved(uid: String, module: ExamModule, wrongId: String)
+    suspend fun flagQuestion(uid: String, question: McqQuestion, flagged: Boolean): Result<Boolean>
     suspend fun syncPendingActions(uid: String)
     suspend fun pullUserProgress(uid: String, module: ExamModule)
 }
@@ -111,12 +116,13 @@ interface AnalyticsRepository {
 }
 
 interface LeaderboardRepository {
-    suspend fun fetchLeaderboard(
-        module: ExamModule,
+    suspend fun fetchLeaderboardBoard(
+        module: ExamModule?,
         period: LeaderboardPeriod,
         currentUserId: String,
-        dateKey: String
-    ): Result<List<LeaderboardEntry>>
+        dateKey: String,
+        forceRefresh: Boolean = false
+    ): Result<LeaderboardBoard>
 }
 
 interface ScheduleRepository {

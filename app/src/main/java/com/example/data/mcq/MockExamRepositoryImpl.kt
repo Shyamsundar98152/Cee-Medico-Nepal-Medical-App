@@ -144,8 +144,8 @@ class MockExamRepositoryImpl(
             mockExamDao.upsertResult(entity)
             mockExamDao.deleteActiveExam(state.sessionId)
 
-            // Sync to Firebase RTDB (history + dailyHistory/leaderboard when applicable)
-            syncResultToRemote(uid, profile, module, result)
+            // Sync to Firebase RTDB (history + reviews + revisionQuestions + root leaderboard + dailyHistory)
+            syncResultToRemote(uid, profile, module, result, state.questions)
             Result.success(result)
         } catch (e: CancellationException) {
             throw e
@@ -159,25 +159,37 @@ class MockExamRepositoryImpl(
         uid: String,
         profile: UserProfile,
         module: ExamModule,
-        result: MockExamResult
+        result: MockExamResult,
+        questions: List<McqQuestion>
     ) {
         try {
             val db = firebaseService.database
             val historyPayload = mapOf(
                 "attemptId" to result.attemptId,
                 "examId" to result.examId,
+                "scheduleId" to result.examId,
                 "title" to result.title,
                 "moduleId" to result.moduleId,
+                "module" to result.moduleId,
                 "totalQuestions" to result.totalQuestions,
+                "total" to result.totalQuestions,
                 "correctCount" to result.correctCount,
+                "correct" to result.correctCount,
                 "incorrectCount" to result.incorrectCount,
+                "wrong" to result.incorrectCount,
                 "unansweredCount" to result.unansweredCount,
+                "skipped" to result.unansweredCount,
                 "totalScore" to result.totalScore,
+                "marks" to result.totalScore,
                 "maxScore" to result.maxScore,
+                "maxMarks" to result.maxScore,
                 "percentage" to result.percentage,
                 "accuracyPercentage" to result.accuracyPercentage,
+                "accuracy" to result.accuracyPercentage,
                 "timeTakenSeconds" to result.timeTakenSeconds,
+                "durationSec" to result.timeTakenSeconds,
                 "completedAtMillis" to result.completedAtMillis,
+                "submittedAt" to result.completedAtMillis,
                 "isDailyPyq" to result.isDailyPyq,
                 "dailyDateKey" to result.dailyDateKey,
                 "selectedAnswers" to result.selectedAnswers,
@@ -196,29 +208,89 @@ class MockExamRepositoryImpl(
             db.getReference("${FirebasePaths.userExamHistoryPath(uid, module)}/${result.attemptId}")
                 .setValue(historyPayload).await()
 
-            val leaderboardPayload = mapOf(
-                "userId" to uid,
-                "displayName" to profile.name.ifBlank { "Student" },
-                "photoUrl" to profile.photoUrl,
-                "score" to result.totalScore,
+            // Store website-compatible per-attempt review list
+            val reviewPayload = questions.map { q ->
+                mapOf(
+                    "id" to q.id,
+                    "q" to q.question,
+                    "o" to q.options,
+                    "c" to q.correctIndex,
+                    "a" to (result.selectedAnswers[q.id] ?: -1),
+                    "e" to q.explanation
+                )
+            }
+            db.getReference("${FirebasePaths.userReviewsPath(uid, module)}/${result.attemptId}")
+                .setValue(reviewPayload)
+
+            // Sync wrong & unattempted questions for Revision Notebook parity
+            questions.forEach { q ->
+                val chosen = result.selectedAnswers[q.id]
+                val safeQid = q.id.replace(Regex("[.#$\\[\\]/]"), "_")
+                val revPayload = mapOf(
+                    "id" to q.id,
+                    "questionId" to q.id,
+                    "module" to module.id,
+                    "moduleId" to module.id,
+                    "question" to q.question,
+                    "questionText" to q.question,
+                    "options" to q.options,
+                    "correct" to q.correctIndex,
+                    "correctIndex" to q.correctIndex,
+                    "lastSelectedIndex" to chosen,
+                    "wasSkipped" to (chosen == null),
+                    "explanation" to q.explanation,
+                    "subject" to q.subject,
+                    "chapter" to q.chapter,
+                    "savedAt" to result.completedAtMillis,
+                    "lastAttemptedAtMillis" to result.completedAtMillis
+                )
+                if (chosen == null) {
+                    db.getReference("${FirebasePaths.userRevisionUnattemptedPath(uid)}/$safeQid")
+                        .setValue(revPayload)
+                } else if (chosen != q.correctIndex) {
+                    db.getReference("${FirebasePaths.userRevisionWrongPath(uid)}/$safeQid")
+                        .setValue(revPayload)
+                    db.getReference("${FirebasePaths.userRevisionUnattemptedPath(uid)}/$safeQid")
+                        .removeValue()
+                }
+            }
+
+            // Publish privacy-safe entry to shared root `leaderboard/$entryId`
+            // Matches RTDB rules: uid, name, module, marks, maxMarks > 0, submittedAt (number)
+            val safeMaxMarks = result.maxScore.takeIf { it > 0.0 } ?: result.totalQuestions.toDouble().coerceAtLeast(1.0)
+            val rootLeaderboardPayload = mapOf(
+                "uid" to uid,
+                "name" to profile.effectivePublicName(),
+                "module" to module.id,
+                "marks" to result.totalScore,
+                "maxMarks" to safeMaxMarks,
                 "correctCount" to result.correctCount,
                 "incorrectCount" to result.incorrectCount,
                 "unansweredCount" to result.unansweredCount,
                 "timeTakenSeconds" to result.timeTakenSeconds,
-                "submittedAtMillis" to result.completedAtMillis
+                "title" to result.title,
+                "submittedAt" to com.google.firebase.database.ServerValue.TIMESTAMP
             )
+            db.getReference("${FirebasePaths.LEADERBOARD}/${result.attemptId}")
+                .setValue(rootLeaderboardPayload).await()
 
             if (result.isDailyPyq && result.dailyDateKey.isNotBlank()) {
                 db.getReference(FirebasePaths.dailyHistoryUserPath(module, result.dailyDateKey, uid))
-                    .setValue(leaderboardPayload).await()
-                db.getReference("${FirebasePaths.LEADERBOARDS}/daily/${module.dailyModuleKey}/${result.dailyDateKey}/$uid")
-                    .setValue(leaderboardPayload).await()
-            } else {
-                db.getReference("${FirebasePaths.LEADERBOARDS}/mock/${module.dailyModuleKey}/${result.attemptId}")
-                    .setValue(leaderboardPayload).await()
-                val weekKey = NepalTime.todayDateKey(result.completedAtMillis).take(7)
-                db.getReference("${FirebasePaths.LEADERBOARDS}/weekly/${module.dailyModuleKey}/$weekKey/$uid")
-                    .setValue(leaderboardPayload).await()
+                    .setValue(
+                        mapOf(
+                            "attemptId" to result.attemptId,
+                            "userId" to uid,
+                            "displayName" to profile.effectivePublicName(),
+                            "score" to result.totalScore,
+                            "maxScore" to safeMaxMarks,
+                            "totalScore" to result.totalScore,
+                            "correctCount" to result.correctCount,
+                            "incorrectCount" to result.incorrectCount,
+                            "unansweredCount" to result.unansweredCount,
+                            "timeTakenSeconds" to result.timeTakenSeconds,
+                            "completedAtMillis" to result.completedAtMillis
+                        )
+                    ).await()
             }
             mockExamDao.markResultSynced(result.attemptId)
         } catch (e: Exception) {

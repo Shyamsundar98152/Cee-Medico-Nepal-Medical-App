@@ -96,7 +96,11 @@ fun AnalyticsScreen(
                 ) {
                     AnalyticsKpiCard("Streak", "${s.currentStreakDays}d", Modifier.weight(1f))
                     AnalyticsKpiCard("Study Time", "${s.totalStudyMinutes}m", Modifier.weight(1f))
-                    AnalyticsKpiCard("Ratio C/W", "${s.correctAnswers}/${s.incorrectAnswers}", Modifier.weight(1f))
+                    AnalyticsKpiCard(
+                        "Avg Speed",
+                        if (s.avgSecondsPerQuestion > 0.0) "${s.avgSecondsPerQuestion.toInt()}s/Q" else "—",
+                        Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -127,6 +131,38 @@ fun AnalyticsScreen(
                         }
                         val series = if (showMonthly) report.monthlyActivity else report.weeklyActivity
                         ActivityBarChart(series = series)
+                    }
+                }
+            }
+
+            if (report.recentExamScores.isNotEmpty()) {
+                item {
+                    CeeCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Last ${report.recentExamScores.size} Exam Scores", style = MaterialTheme.typography.titleMedium)
+                            report.recentExamScores.forEach { res ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = res.title.ifBlank { "Mock Test" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "${res.totalScore}/${res.maxScore} (${res.percentage.toInt()}%)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

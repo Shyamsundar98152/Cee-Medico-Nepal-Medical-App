@@ -36,6 +36,9 @@ data class SessionState(
     val stats: DashboardStatistics = DashboardStatistics(),
     val isOnline: Boolean = true,
     val isSyncing: Boolean = false,
+    val profileLoaded: Boolean = false,
+    val needsCourseSelection: Boolean = false,
+    val actionMessage: String? = null,
     val profileError: String? = null
 )
 
@@ -49,6 +52,7 @@ class SessionViewModel(
     private val preferences: UserPreferencesDataStore = container.preferences
     private val connectivity: ConnectivityMonitor = container.connectivityMonitor
     private val _isSyncing = MutableStateFlow(false)
+    private val _actionMessage = MutableStateFlow<String?>(null)
 
     private val profileFlow = container.authRepository.observeUserProfile(currentUserId)
 
@@ -63,12 +67,23 @@ class SessionViewModel(
         preferences.settingsFlow,
         statsFlow,
         connectivity.isOnlineFlow,
-        _isSyncing
-    ) { profileResult, settings, stats, isOnline, syncing ->
+        _isSyncing,
+        _actionMessage
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val profileResult = values[0] as Result<UserProfile>
+        val settings = values[1] as UserSettings
+        val stats = values[2] as DashboardStatistics
+        val isOnline = values[3] as Boolean
+        val syncing = values[4] as Boolean
+        val actionMsg = values[5] as String?
+
         val profile = profileResult.getOrElse {
             UserProfile(uid = currentUserId, selectedModule = settings.selectedModule)
         }
         val access = AccessControlEvaluator.evaluate(profile)
+        val profileLoaded = profileResult.isSuccess
+        val needsCourse = profileLoaded && !profile.hasSelectedCourseOnServer && !settings.hasSelectedCourse
         SessionState(
             uid = currentUserId,
             profile = profile,
@@ -78,6 +93,9 @@ class SessionViewModel(
             stats = stats,
             isOnline = isOnline,
             isSyncing = syncing,
+            profileLoaded = profileLoaded,
+            needsCourseSelection = needsCourse,
+            actionMessage = actionMsg,
             profileError = profileResult.exceptionOrNull()?.localizedMessage
         )
     }.stateIn(
@@ -103,7 +121,7 @@ class SessionViewModel(
 
     fun selectModule(module: ExamModule) {
         viewModelScope.launch {
-            preferences.setSelectedModule(module)
+            preferences.setSelectedModule(module, markChosen = true)
             container.authRepository.updateSelectedModule(currentUserId, module)
             syncModuleAndProgress(forceQuestions = false, overrideModule = module)
         }
@@ -111,6 +129,29 @@ class SessionViewModel(
 
     fun syncNow() {
         syncModuleAndProgress(forceQuestions = true)
+    }
+
+    fun updatePublicName(newName: String) {
+        viewModelScope.launch {
+            val res = container.authRepository.updatePublicName(currentUserId, newName)
+            _actionMessage.value = res.fold(
+                onSuccess = { "Public leaderboard name updated." },
+                onFailure = { it.localizedMessage ?: "Could not update public name." }
+            )
+        }
+    }
+
+    fun deleteAccount(onError: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = container.authRepository.deleteUserAccountData(currentUserId)
+            res.onFailure {
+                onError(it.localizedMessage ?: "Could not delete account data.")
+            }
+        }
+    }
+
+    fun clearActionMessage() {
+        _actionMessage.value = null
     }
 
     private fun syncModuleAndProgress(forceQuestions: Boolean, overrideModule: ExamModule? = null) {
@@ -123,9 +164,10 @@ class SessionViewModel(
                 container.mockExamRepository.syncHistoryFromRemote(currentUserId, module)
                 container.mcqRepository.refreshModuleQuestions(module, force = forceQuestions)
                 container.studyCardRepository.refreshStudyCards(
-                    module,
-                    state.value.settings.studyCardsPathOverride
+                    force = forceQuestions,
+                    customPath = state.value.settings.studyCardsPathOverride
                 )
+                container.studyCardRepository.syncStudentStudyProgress(currentUserId)
                 preferences.setLastSyncedAt(System.currentTimeMillis())
                 SyncWorker.enqueueImmediateSync(appContext)
             } finally {

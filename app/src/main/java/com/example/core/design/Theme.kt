@@ -22,40 +22,81 @@ private val CeeShapes = Shapes(
 @Composable
 fun CeeMedicoTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    accentPreset: AccentPreset = AccentPreset.OCEAN_BLUE,
+    accentPreset: AccentPreset = AccentPreset.DEFAULT,
     content: @Composable () -> Unit
 ) {
-    val isDark = when (themeMode) {
-        ThemeMode.SYSTEM -> isSystemInDarkTheme()
-        ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+    val isDark = when {
+        accentPreset == AccentPreset.MIDNIGHT -> true
+        accentPreset == AccentPreset.HIGH_CONTRAST -> true
+        accentPreset == AccentPreset.FOLLOW_DEVICE -> isSystemInDarkTheme()
+        themeMode == ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        themeMode == ThemeMode.LIGHT -> false
+        else -> true
     }
 
     val (primary, primaryDark, accent) = when (accentPreset) {
-        AccentPreset.OCEAN_BLUE -> Triple(
+        AccentPreset.DEFAULT, AccentPreset.FOLLOW_DEVICE -> Triple(
             CeeColors.PrimaryBlue,
             CeeColors.PrimaryDark,
             CeeColors.AccentBlue
         )
-        AccentPreset.MEDICAL_TEAL -> Triple(
-            CeeColors.TealPrimary,
-            CeeColors.TealDark,
-            CeeColors.TealAccent
+        AccentPreset.OCEAN -> Triple(
+            CeeColors.OceanPrimary,
+            CeeColors.OceanDark,
+            CeeColors.OceanAccent
         )
-        AccentPreset.INDIGO_NAVY -> Triple(
-            CeeColors.IndigoPrimary,
-            CeeColors.IndigoDark,
-            CeeColors.IndigoAccent
+        AccentPreset.EMERALD -> Triple(
+            CeeColors.EmeraldPrimary,
+            CeeColors.EmeraldDark,
+            CeeColors.EmeraldAccent
+        )
+        AccentPreset.LAVENDER -> Triple(
+            CeeColors.LavenderPrimary,
+            CeeColors.LavenderDark,
+            CeeColors.LavenderAccent
+        )
+        AccentPreset.MIDNIGHT -> Triple(
+            CeeColors.MidnightPrimary,
+            CeeColors.MidnightDark,
+            CeeColors.MidnightAccent
+        )
+        AccentPreset.HIGH_CONTRAST -> Triple(
+            CeeColors.HighContrastPrimary,
+            CeeColors.PrimaryDark,
+            CeeColors.HighContrastPrimary
         )
     }
 
-    val colorScheme = if (isDark) {
-        darkColorScheme(
+    val colorScheme = when {
+        accentPreset == AccentPreset.HIGH_CONTRAST -> darkColorScheme(
+            primary = CeeColors.HighContrastPrimary,
+            onPrimary = Color.Black,
+            primaryContainer = Color(0xFF0A2540),
+            onPrimaryContainer = CeeColors.HighContrastText,
+            secondary = CeeColors.HighContrastPrimary,
+            onSecondary = Color.Black,
+            secondaryContainer = CeeColors.HighContrastSurfaceVariant,
+            onSecondaryContainer = CeeColors.HighContrastText,
+            tertiary = Color(0xFF4ADE80),
+            onTertiary = Color.Black,
+            background = CeeColors.HighContrastBackground,
+            onBackground = CeeColors.HighContrastText,
+            surface = CeeColors.HighContrastSurface,
+            onSurface = CeeColors.HighContrastText,
+            surfaceVariant = CeeColors.HighContrastSurfaceVariant,
+            onSurfaceVariant = CeeColors.HighContrastTextSecondary,
+            outline = CeeColors.HighContrastBorder,
+            error = Color(0xFFFF6B6B),
+            onError = Color.Black,
+            errorContainer = Color(0xFF5F0B0B),
+            onErrorContainer = Color.White
+        )
+        isDark -> darkColorScheme(
             primary = accent,
             onPrimary = Color(0xFF001E30),
             primaryContainer = primaryDark,
             onPrimaryContainer = Color(0xFFE0F2FE),
-            secondary = CeeColors.AccentBlue,
+            secondary = accent,
             onSecondary = Color(0xFF001E30),
             secondaryContainer = CeeColors.DarkSurfaceVariant,
             onSecondaryContainer = Color(0xFFBAE6FD),
@@ -73,15 +114,14 @@ fun CeeMedicoTheme(
             errorContainer = Color(0xFF7F1D1D),
             onErrorContainer = Color(0xFFFEE2E2)
         )
-    } else {
-        lightColorScheme(
+        else -> lightColorScheme(
             primary = primary,
             onPrimary = Color.White,
-            primaryContainer = CeeColors.SoftBlueContainer,
-            onPrimaryContainer = CeeColors.SoftBlueText,
+            primaryContainer = primary.copy(alpha = 0.14f),
+            onPrimaryContainer = primaryDark,
             secondary = accent,
             onSecondary = Color.White,
-            secondaryContainer = Color(0xFFE0F2FE),
+            secondaryContainer = accent.copy(alpha = 0.14f),
             onSecondaryContainer = primaryDark,
             tertiary = CeeColors.Success,
             onTertiary = Color.White,

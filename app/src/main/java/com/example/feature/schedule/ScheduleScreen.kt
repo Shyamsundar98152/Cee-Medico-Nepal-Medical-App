@@ -16,6 +16,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -31,6 +33,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.NepalTime
 import com.example.core.common.NotificationsHelper
 import com.example.core.common.UiState
@@ -53,6 +57,8 @@ import com.example.domain.model.ExamModule
 import com.example.domain.model.ExamScheduleItem
 import com.example.domain.model.MockExamConfig
 import com.example.feature.mock.MockExamViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +75,22 @@ fun ScheduleScreen(
     val snackbar = remember { SnackbarHostState() }
     var uiState by remember { mutableStateOf<UiState<List<ExamScheduleItem>>>(UiState.Loading) }
     var showCompleted by remember { mutableStateOf(false) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val uid = container.firebaseService.auth.currentUser?.uid.orEmpty()
+    val history by remember(uid, module) {
+        if (uid.isNotBlank()) container.mockExamRepository.observeExamHistory(uid, module) else flowOf(emptyList())
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val attemptedExamIds = remember(history) {
+        history.map { it.examId }.filter { it.isNotBlank() }.toSet()
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
 
     fun load() {
         scope.launch {
@@ -92,6 +114,11 @@ fun ScheduleScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    IconButton(onClick = { load() }) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh schedules")
+                    }
                 }
             )
         }
@@ -101,8 +128,36 @@ fun ScheduleScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            CeeCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Nepal Standard Time", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text(
+                        text = NepalTime.formatDateTime(nowMillis),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilterChip(
@@ -113,23 +168,22 @@ fun ScheduleScreen(
                 FilterChip(
                     selected = showCompleted,
                     onClick = { showCompleted = true },
-                    label = { Text("Completed") }
+                    label = { Text("Closed") }
                 )
             }
 
             when (val st = uiState) {
-                UiState.Loading -> CeeLoadingState("Loading examSchedules from Firebase...")
+                UiState.Loading -> CeeLoadingState("Loading scheduled exams from Firebase...")
                 is UiState.Error -> CeeErrorState(message = st.message, onRetry = { load() })
                 is UiState.Success -> {
-                    val now = System.currentTimeMillis()
                     val filtered = st.data.filter { item ->
-                        val isOver = item.endTimeMillis > 0L && item.endTimeMillis < now
+                        val isOver = item.endTimeMillis > 0L && item.endTimeMillis < nowMillis
                         if (showCompleted) isOver else !isOver
                     }
                     if (filtered.isEmpty()) {
                         CeeEmptyState(
                             title = "No Configured Exams",
-                            message = "There are no ${if (showCompleted) "completed" else "upcoming"} exams configured under Firebase path 'examSchedules' for ${module.shortName}.",
+                            message = "There are no ${if (showCompleted) "closed" else "upcoming or live"} exams configured for ${module.shortName}.",
                             icon = Icons.Rounded.CalendarMonth
                         )
                     } else {
@@ -138,7 +192,26 @@ fun ScheduleScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(filtered, key = { it.id }) { item ->
-                                val isLive = item.startTimeMillis in 1..now && (item.endTimeMillis == 0L || item.endTimeMillis >= now)
+                                val isLive = item.startTimeMillis in 1..nowMillis &&
+                                    (item.endTimeMillis == 0L || item.endTimeMillis >= nowMillis)
+                                val isClosed = item.endTimeMillis > 0L && item.endTimeMillis < nowMillis
+                                val hasAttempted = item.id in attemptedExamIds
+
+                                val (badgeText, badgeBg, badgeFg) = when {
+                                    hasAttempted && !item.allowReattempt -> Triple(
+                                        "ATTEMPTED",
+                                        MaterialTheme.colorScheme.secondaryContainer,
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    isLive -> Triple("LIVE NOW", CeeColors.SuccessContainer, CeeColors.Success)
+                                    isClosed -> Triple("CLOSED", CeeColors.ErrorContainer, CeeColors.Error)
+                                    else -> Triple(
+                                        "UPCOMING • ${item.dateDisplay}",
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+
                                 CeeCard(modifier = Modifier.fillMaxWidth()) {
                                     Column(
                                         modifier = Modifier.padding(14.dp),
@@ -150,9 +223,9 @@ fun ScheduleScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             StatusPill(
-                                                text = if (isLive) "LIVE NOW" else item.dateDisplay,
-                                                containerColor = if (isLive) CeeColors.SuccessContainer else MaterialTheme.colorScheme.primaryContainer,
-                                                contentColor = if (isLive) CeeColors.Success else MaterialTheme.colorScheme.onPrimaryContainer
+                                                text = badgeText,
+                                                containerColor = badgeBg,
+                                                contentColor = badgeFg
                                             )
                                             Text(
                                                 "${item.durationMinutes} min • ${item.questionCount} Qs",
@@ -160,6 +233,13 @@ fun ScheduleScreen(
                                             )
                                         }
                                         Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                        if (item.subjectFilter.isNotBlank()) {
+                                            Text(
+                                                text = "Subject: ${item.subjectFilter}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                         if (item.startTimeMillis > 0L) {
                                             Text(
                                                 text = "Starts: ${NepalTime.formatDateTime(item.startTimeMillis)}",
@@ -172,7 +252,7 @@ fun ScheduleScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            if (!showCompleted) {
+                                            if (!isClosed && !isLive) {
                                                 OutlinedButton(
                                                     onClick = {
                                                         NotificationsHelper.showLocalNotification(
@@ -195,6 +275,7 @@ fun ScheduleScreen(
                                                 }
                                             }
                                             if (isLive) {
+                                                val canEnter = !hasAttempted || item.allowReattempt
                                                 Button(
                                                     onClick = {
                                                         mockExamViewModel.startMockExam(
@@ -202,6 +283,7 @@ fun ScheduleScreen(
                                                                 examId = item.id,
                                                                 title = item.title,
                                                                 moduleId = item.module.id,
+                                                                subjects = listOf(item.subjectFilter).filter { it.isNotBlank() },
                                                                 questionCount = item.questionCount,
                                                                 durationMinutes = item.durationMinutes,
                                                                 markingScheme = item.markingScheme,
@@ -211,11 +293,12 @@ fun ScheduleScreen(
                                                             onEmpty = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
                                                         )
                                                     },
+                                                    enabled = canEnter,
                                                     modifier = Modifier.weight(1f)
                                                 ) {
                                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text("Enter Exam")
+                                                    Text(if (canEnter) "Enter Exam" else "Already Attempted")
                                                 }
                                             }
                                         }

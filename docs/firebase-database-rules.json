@@ -1,0 +1,155 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "mcq_sets": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "nursing_license_mcq_sets": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "neetpg_mcq_sets": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "dailyConfig": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "dailyQuizzes": {
+      ".read": "auth != null",
+      "$module": {
+        "$date": {
+          ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+        }
+      }
+    },
+
+    "dailyIndex": {
+      ".read": "auth != null",
+      "$module": {
+        ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+      }
+    },
+
+    "dailyHistory": {
+      ".read": "auth != null",
+      "$module": {
+        "$date": {
+          "$uid": {
+            ".read": "auth != null && (auth.uid == $uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))",
+            ".write": "auth != null && (auth.uid == $uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))"
+          }
+        },
+        ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+      }
+    },
+
+    "examSchedules": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "schedules": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "leaderboard": {
+      ".read": "auth != null",
+      ".indexOn": ["submittedAt"],
+      "$entryId": {
+        ".write": "auth != null && ((!data.exists() && newData.exists() && newData.child('uid').val() == auth.uid) || (data.exists() && newData.exists() && data.child('uid').val() == auth.uid && newData.child('uid').val() == auth.uid) || (!newData.exists() && data.exists() && data.child('uid').val() == auth.uid) || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['uid','name','module','marks','maxMarks','submittedAt']) && newData.child('uid').isString() && newData.child('name').isString() && newData.child('module').isString() && newData.child('marks').isNumber() && newData.child('maxMarks').isNumber() && newData.child('maxMarks').val() > 0 && newData.child('submittedAt').isNumber() && (newData.child('uid').val() == auth.uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true)))"
+      }
+    },
+
+    "study_notes": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "student_study_progress": {
+      "$uid": {
+        ".read": "auth != null && (auth.uid == $uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))",
+        ".write": "auth != null && auth.uid == $uid"
+      }
+    },
+
+    "question_flags": {
+      ".read": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true",
+      "$questionId": {
+        "$uid": {
+          ".read": "auth != null && (auth.uid == $uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))",
+          ".write": "auth != null && (auth.uid == $uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['questionId','question','userId','status','flaggedAt']) && newData.child('userId').val() == $uid && ((auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true) || newData.child('status').val() == 'open'))"
+        }
+      }
+    },
+
+    "paymentConfig": {
+      ".read": "auth != null",
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "paymentRequests": {
+      ".read": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true",
+      ".indexOn": ["userId"],
+      "$requestId": {
+        ".read": "auth != null && (data.child('userId').val() == auth.uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))",
+        ".write": "auth != null && ((!data.exists() && newData.child('userId').val() == auth.uid && newData.child('status').val() == 'pending') || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))"
+      }
+    },
+
+    "users": {
+      ".read": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true",
+      "$uid": {
+        ".read": "auth != null && (auth.uid == $uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))",
+        "profile": {
+          ".write": "auth != null && (auth.uid == $uid || (auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true))"
+        },
+        "access": {
+          ".write": "auth != null && ((auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true) || (auth.uid == $uid && !data.exists() && newData.child('status').val() == 'demo' && newData.child('approved').val() == false && newData.child('blocked').val() == false))"
+        },
+        "bookmarks": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "personalNotes": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "revisionQuestions": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "attempted": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "examResults": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "reviews": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "fcmToken": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "pendingPaymentId": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "pendingPlanName": {
+          ".write": "auth != null && auth.uid == $uid"
+        },
+        "subscriptionStatus": {
+          ".write": "auth != null && ((auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true) || (auth.uid == $uid && newData.val() == 'pending'))"
+        }
+      }
+    }
+  }
+}

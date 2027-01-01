@@ -3,13 +3,14 @@
 **Firebase Project ID:** `nmcle-94a3d`  
 **Realtime Database URL:** `https://nmcle-94a3d-default-rtdb.asia-southeast1.firebasedatabase.app`  
 **Cloud Storage Bucket:** `nmcle-94a3d.firebasestorage.app`  
-**Android Application ID:** `com.ceemediconepal.app`
+**Android Application ID:** `com.ceemediconepal.app`  
+**Website Source of Truth:** `https://ceemediconepal.xyz/` (`index (5).html`)
 
 ---
 
 ## 1. Examination Module Paths (Isolated)
 
-All three exam modules are completely isolated in both Firebase Realtime Database paths and local Room cache (`moduleId`):
+MCQ banks and progress metrics stay isolated per course:
 
 | Module | `ExamModule.id` | Firebase RTDB MCQ Path | Daily Quiz Module Key |
 |---|---|---|---|
@@ -18,77 +19,62 @@ All three exam modules are completely isolated in both Firebase Realtime Databas
 | **Nursing License** | `nursing` | `nursing_license_mcq_sets` | `nursing` |
 
 ### Resilient MCQ Schema Parsing (`RtdbMapper.parseMcqCollection`)
-The RTDB parser handles multiple existing layouts without duplicating or mutating your database:
-- Direct subject -> chapter -> topic -> question objects
-- Set objects with `{ subject, chapter, topic, questions: [...] }`
-- Option formats: array (`options: [...]`), letter map (`options: { A, B, C, D }`), or flat fields (`optionA..optionD`, `a..d`)
-- Answer formats: `correctIndex`, `correctAnswerIndex`, `correct`, `answer`, `ans` (`0..3`, `1..4`, `"A".."D"`, or matching option text)
-- PYQ tags: `isPyq`, `pyq`, `year`, `examYear`, `source`
-- Diagram URL: `imageUrl`, `image`, `img`, `diagramUrl`
+- Direct `subject -> chapter -> topic -> question` trees and `{ subject, chapter, topic, questions: [...] }` sets
+- Option formats: array (`options: [...]`), letter map (`A..D`), or flat fields (`optionA..optionD`, `a..d`)
+- Answer formats: `correctIndex`, `correctAnswerIndex`, `correct`, `answer`, `ans` (`0..3`, `1..4`, `"A".."D"`, option text)
+- PYQ tags & media: `isPyq`, `pyq`, `year`, `examYear`, `source`, `imageUrl`/`diagramUrl`
 
 ---
 
-## 2. Daily PYQ Challenge (Nepal Standard Time — `Asia/Kathmandu`)
+## 2. Global Study Cards Library (`study_notes`) — Shared Across All Courses
 
-All date keys (`YYYY-MM-DD`) and countdown timers strictly use `Asia/Kathmandu` (UTC+05:45):
-
-- **Daily Config:** `dailyConfig` (optional module sub-key: `durationMinutes`, `singleAttempt`, `correctMarks`, `negativeMarks`)
-- **Daily Quizzes:** `dailyQuizzes/{module}/{yyyy-MM-dd}`
-- **Daily Index Fallback:** `dailyIndex/{module}/{yyyy-MM-dd}`
-- **Single-Attempt & Result History:** `dailyHistory/{module}/{yyyy-MM-dd}/{uid}`
-  - Fields written on submission: `attemptId`, `examId`, `title`, `moduleId`, `totalQuestions`, `correctCount`, `incorrectCount`, `unansweredCount`, `totalScore`, `maxScore`, `percentage`, `accuracyPercentage`, `timeTakenSeconds`, `completedAtMillis`, `isDailyPyq`, `dailyDateKey`
-
----
-
-## 3. Exam Schedules
-
-- **Path:** `examSchedules` (supports flat schedule entries with `module`/`examModule` field or module-grouped child nodes)
-- **Fields read:** `title`/`name`, `module`/`examModule`, `date`, `startTimeMillis`/`startTime`, `endTimeMillis`/`endTime`, `durationMinutes`/`duration`, `questionCount`/`totalQuestions`, `instructions`/`description`, `isWeeklyMock`, `correctMarks`, `negativeMarks`
+Study Cards are **GLOBAL** and never separated by course:
+- **Shared Library Path:** `study_notes/{subject}/{chapter}/{topic}` (no `users/$uid/study_notes`, `nmcle_study_notes`, `pgcee_study_notes`, or `nursing_study_notes` paths are ever created).
+- **Android Local Cache:** Stored in Room (`cached_study_cards`) under `moduleId = "global"` with 6-hour TTL; switching courses preserves the shared library.
+- **Fields Supported:** `title`, `summary`, `difficulty`, `metadata.topicType`, `metadata.source`, `metadata.tags`, `learningObjectives`, `quickRevision`, `noteSections` (`heading`, `content`, `points`), string `notes`, `clinicalPearls`, `mnemonics`, `flashcards` (`front`, `back`, `hint`), `selfTest` (`question`, `answer`, `explanation`), `references`, and normalized `media` / `images` / `diagrams` (`placement`, `afterSection`, `placementIndex`, `order`, `fallbackUrl`, `sourcePage`, `caption`, `attribution`).
+- **Google Drive & Inline Links:** Automatically normalizes Drive links to `https://drive.google.com/thumbnail?id={id}&sz=w1600` with `fallbackUrl` recovery, renders YouTube video links, and extracts markdown `![alt](url)` & bare image URLs.
+- **Personal Progress Path:** `student_study_progress/{uid}/{subject__chapter__topic}` (`reviewed`, `note`, `lastOpenedAt`, `updatedAt`).
 
 ---
 
-## 4. Student Profile, Auth & Access Control
+## 3. Question Flags (`question_flags`)
 
-- **Path:** `users/{uid}`
-- **Authentication:** Google Sign-In via Android Jetpack `CredentialManager` + Firebase Auth (`OAuth Web Client ID` from `google-services.json`). Anonymous sign-in is disabled.
-- **Fields synchronized:**
-  - `uid`, `name`, `email`, `photoUrl`, `selectedModule`, `role`, `lastActiveAt`
-  - **1-Day Free Demo:** On first login when `createdAt` / `demoStartedAt` are absent, the app writes `createdAt`, `demoStartedAt`, and `demoExpiresAt = now + 24h` (Server-readable timestamps). Never self-approves premium.
-  - **Server/Admin Controlled Access Flags (read-only on client):**
-    - `blocked` / `isBlocked` + `blockedReason` -> forces `BlockedAccessScreen`
-    - `approved` / `isApproved` / `isPremium` + `subscriptionStatus` (`approved`, `active`, `premium`, `pending`, `expired`, `blocked`)
-    - `subscriptionExpiresAt` / `expiryDate` / `expiresAt`
-    - `subscriptionPlan` / `plan` / `pendingPaymentId` / `pendingPlanName`
-
-### Student Progress Paths (Module-Isolated)
-- Bookmarks & Personal Notes: `users/{uid}/bookmarks/{moduleId}/{targetKey}`
-- Wrong Answer Notebook: `users/{uid}/wrongQuestions/{moduleId}/{questionId}`
-- Exam History: `users/{uid}/examHistory/{moduleId}/{attemptId}`
-- Active Exam State Backup: `users/{uid}/activeExams/{moduleId}`
-- Daily Activity Metrics: `users/{uid}/activity/{moduleId}/{yyyy-MM-dd}`
-- FCM Notification Token: `users/{uid}/fcmToken`
+- **Path:** `question_flags/{urlEncodedQuestionId}/{uid}`
+- **Fields Written:** `questionId`, `question`, `subject`, `module`, `userId`, `userEmail`, `status: "open"`, `flaggedAt: ServerValue.TIMESTAMP`.
+- Unflagging calls `.removeValue()` on that entry.
 
 ---
 
-## 5. Subscription & eSewa Payment Verification
+## 4. Daily PYQ & Exam Schedules (`Asia/Kathmandu`)
 
-- **Payment Config Path (read):** `paymentConfig` (`esewaId`, `accountName`, `qrImageUrl`, `instructions`)
-- **Payment Requests Path (write + observe user's own requests):** `paymentRequests/{requestId}`
-- **Screenshot Upload (Firebase Storage):** `payment_screenshots/{uid}/{requestId}.jpg`
-- Also marks `users/{uid}/pendingPaymentId`, `users/{uid}/pendingPlanName`, `users/{uid}/subscriptionStatus = "pending"` so the user immediately enters `Pending Approval` state until verified by the admin panel.
-
----
-
-## 6. Leaderboards
-
-- **Daily:** `leaderboards/{module}/daily/{yyyy-MM-dd}/{uid}`
-- **Weekly:** `leaderboards/{module}/weekly/{uid}`
-- **Mock Exams:** `leaderboards/{module}/mock/{uid}`
-- Deterministic client ranking sort: highest `score` -> highest `correctCount` -> lowest `timeTakenSeconds` -> earliest `submittedAtMillis` -> `userId`.
+- **Daily Config:** `dailyConfig`
+- **Daily Quizzes / Index:** `dailyQuizzes/{module}/{yyyy-MM-dd}`, `dailyIndex/{module}/{yyyy-MM-dd}`
+- **Single-Attempt Tracking:** `dailyHistory/{module}/{yyyy-MM-dd}/{uid}`
+- **Schedules:** Reads both `examSchedules` and website `schedules` (`startTimeMillis`/`startAt`, `endTimeMillis`/`endAt`, `durationMinutes`/`duration`, `questionCount`/`count`, `subject`, `allowReattempt`, `correctMarks`/`pos`, `negativeMarks`/`neg`).
 
 ---
 
-## 7. Study Cards & Medical Notes
+## 5. Student Profile, Access Control & Revision Notebook
 
-- **Default Path:** `study_cards` (with optional module sub-node `study_cards/{module}` or top-level filtered by `module` field; supports custom override in **Settings -> Custom Study Cards Firebase Path**).
-- **Available vs Pending Backend Nodes:** If `study_cards` is empty or restricted by RTDB rules, the app displays a clean empty/guidance state without fake notes.
+- **Profile:** `users/{uid}/profile` (`name`, `publicName`, `email`, `photoUrl`/`photoURL`, `selectedCourse`, `role`, `lastActiveAt`)
+- **Access (Admin/Server Controlled):** `users/{uid}/access` (`approved`, `blocked`, `status`, `plan`, `subscriptionExpiresAt`, `demoStartedAt`, `demoExpiresAt`)
+- **Revision Notebook:**
+  - Wrong: `users/{uid}/revisionQuestions/wrong/{questionId}`
+  - Skipped/Unattempted: `users/{uid}/revisionQuestions/unattempted/{questionId}`
+  - Also pulls legacy `users/{uid}/revisionQuestions/{module}` if present.
+- **Exam Results & Reviews:** `users/{uid}/examResults/{moduleId}/{attemptId}` (includes both Android fields and website keys `marks`, `maxMarks`, `correct`, `wrong`, `skipped`, `total`, `accuracy`, `durationSec`, `submittedAt`) and `users/{uid}/reviews/{moduleId}/{attemptId}`.
+
+---
+
+## 6. Daily & National Leaderboard (`leaderboard`)
+
+- **Path:** `leaderboard/{entryId}` queried via `.orderByChild("submittedAt").limitToLast(500)` with 5-minute memory cache + force refresh.
+- **Privacy Guarantee:** Writes `name = profile.effectivePublicName()` (truncated to 24 chars, never exposing email addresses). Editing Public Name in Profile updates `users/{uid}/profile/publicName` and existing `leaderboard` rows owned by `uid`.
+- **Aggregations:** Daily Ranking Today (NST) + National Leaderboard filtered by Course (`All`, `NMCLE`, `PGCEE`, `Nursing`) and Period (`Today`, `This Week`, `This Month`, `Overall`), displaying rank, percentile, attempts, and gap to #1.
+
+---
+
+## 7. Security Rules & Cloud Functions
+
+- Production RTDB rules: `/docs/firebase-database-rules.json` (removes root `.read: true`/`.write: true`, validates `leaderboard` & `question_flags`, protects `users/$uid/access`).
+- Cloud Functions v2 (scheduled NST reminders + RTDB triggers): `/docs/cloud-functions/index.js`.

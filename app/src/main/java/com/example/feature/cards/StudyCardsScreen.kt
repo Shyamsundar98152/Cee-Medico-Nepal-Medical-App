@@ -1,24 +1,32 @@
 package com.example.feature.cards
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -34,9 +42,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.design.CeeCard
+import com.example.core.design.CeeColors
 import com.example.core.design.CeeEmptyState
 import com.example.core.design.CeeLoadingState
 import com.example.core.design.StatusPill
@@ -56,21 +68,55 @@ fun StudyCardsScreen(
     val lastRead by viewModel.lastReadCard.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedSubject by remember(module) { mutableStateOf<String?>(null) }
+    var selectedSubject by remember { mutableStateOf<String?>(null) }
+    var selectedChapter by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(module, studyCardsPathOverride) {
-        viewModel.setModule(module, studyCardsPathOverride)
+    LaunchedEffect(studyCardsPathOverride) {
+        viewModel.ensureLoaded(studyCardsPathOverride)
     }
 
-    val subjects = remember(cards) { cards.map { it.subject }.distinct().sorted() }
-    val filtered = remember(cards, searchQuery, selectedSubject) {
+    val subjects = remember(cards) {
+        cards.map { it.subject }.filter { it.isNotBlank() }.distinct().sorted()
+    }
+    val chapters = remember(cards, selectedSubject) {
+        cards.filter { selectedSubject == null || it.subject == selectedSubject }
+            .map { it.chapter }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
+    }
+
+    LaunchedEffect(selectedSubject) {
+        if (selectedChapter != null && selectedChapter !in chapters) {
+            selectedChapter = null
+        }
+    }
+
+    val filtered = remember(cards, searchQuery, selectedSubject, selectedChapter) {
+        val q = searchQuery.trim()
         cards.filter { card ->
             (selectedSubject == null || card.subject == selectedSubject) &&
-                (searchQuery.isBlank() ||
-                    card.title.contains(searchQuery, ignoreCase = true) ||
-                    card.chapter.contains(searchQuery, ignoreCase = true) ||
-                    card.topic.contains(searchQuery, ignoreCase = true))
+                (selectedChapter == null || card.chapter == selectedChapter) &&
+                (q.isBlank() ||
+                    card.title.contains(q, ignoreCase = true) ||
+                    card.subject.contains(q, ignoreCase = true) ||
+                    card.chapter.contains(q, ignoreCase = true) ||
+                    card.topic.contains(q, ignoreCase = true) ||
+                    card.summary.contains(q, ignoreCase = true) ||
+                    card.tags.any { it.contains(q, ignoreCase = true) } ||
+                    card.quickRevision.any { it.contains(q, ignoreCase = true) } ||
+                    card.clinicalPearls.any { it.contains(q, ignoreCase = true) })
         }
+    }
+
+    val accentPalette = remember {
+        listOf(
+            CeeColors.AccentBlue,
+            CeeColors.StudyMnemonicAccent,
+            CeeColors.StudyQuickAccent,
+            CeeColors.StudyPearlAccent,
+            CeeColors.StudySelfTestAccent
+        )
     }
 
     LazyColumn(
@@ -84,16 +130,30 @@ fun StudyCardsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Study Cards & Notes", style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = "${module.displayName} • High-yield visual notes",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Study Notes & Flashcards", style = MaterialTheme.typography.headlineSmall)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "Shared Global Library (NMCLE, PGCEE & Nursing)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                IconButton(onClick = { viewModel.refresh(module, studyCardsPathOverride) }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Sync study cards")
+                IconButton(
+                    onClick = { viewModel.refresh(force = true, pathOverride = studyCardsPathOverride) },
+                    modifier = Modifier.testTag("study_cards_refresh_btn")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh study cards")
                 }
             }
         }
@@ -112,7 +172,7 @@ fun StudyCardsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Resume Last Read", style = MaterialTheme.typography.labelLarge)
+                            Text("Continue Studying", style = MaterialTheme.typography.labelLarge)
                             Text(lastRead!!.title, style = MaterialTheme.typography.titleSmall)
                             Text(
                                 "${lastRead!!.subject} • ${lastRead!!.chapter}",
@@ -120,12 +180,12 @@ fun StudyCardsScreen(
                             )
                         }
                         Button(onClick = {
-                            viewModel.openCard(lastRead!!)
+                            viewModel.openCard(lastRead!!, module)
                             onOpenCard(lastRead!!)
                         }) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Read")
+                            Text("Open")
                         }
                     }
                 }
@@ -137,27 +197,63 @@ fun StudyCardsScreen(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                placeholder = { Text("Search topic, chapter, or clinical note...") },
+                placeholder = { Text("Search topic, subject, chapter, pearl or tag...") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("study_cards_search_input")
             )
         }
 
         if (subjects.isNotEmpty()) {
             item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Subjects (${cards.size} topics)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = selectedSubject == null,
+                                onClick = {
+                                    selectedSubject = null
+                                    selectedChapter = null
+                                },
+                                label = { Text("All Subjects (${cards.size})") }
+                            )
+                        }
+                        items(subjects) { subj ->
+                            FilterChip(
+                                selected = selectedSubject == subj,
+                                onClick = {
+                                    selectedSubject = if (selectedSubject == subj) null else subj
+                                    selectedChapter = null
+                                },
+                                label = { Text(subj) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (chapters.isNotEmpty()) {
+            item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(
-                            selected = selectedSubject == null,
-                            onClick = { selectedSubject = null },
-                            label = { Text("All (${cards.size})") }
+                            selected = selectedChapter == null,
+                            onClick = { selectedChapter = null },
+                            label = { Text("All Chapters") }
                         )
                     }
-                    items(subjects) { subj ->
+                    items(chapters) { chap ->
                         FilterChip(
-                            selected = selectedSubject == subj,
-                            onClick = { selectedSubject = if (selectedSubject == subj) null else subj },
-                            label = { Text(subj) }
+                            selected = selectedChapter == chap,
+                            onClick = { selectedChapter = if (selectedChapter == chap) null else chap },
+                            label = { Text(chap) }
                         )
                     }
                 }
@@ -165,65 +261,120 @@ fun StudyCardsScreen(
         }
 
         if (isRefreshing && cards.isEmpty()) {
-            item { CeeLoadingState("Loading study cards...") }
+            item { CeeLoadingState("Loading study notes & flashcards...") }
         } else if (filtered.isEmpty()) {
             item {
                 CeeEmptyState(
-                    title = "No Study Cards Found",
+                    title = "No Study Topics Found",
                     message = refreshMessage
-                        ?: "No study cards are published under the configured Firebase path for ${module.shortName} yet. You can customize the study cards path in Settings if needed.",
+                        ?: "No matching study topics found in the shared study_notes library.",
                     icon = Icons.Rounded.MenuBook,
-                    actionLabel = "Refresh Cards",
-                    onAction = { viewModel.refresh(module, studyCardsPathOverride) }
+                    actionLabel = "Refresh Library",
+                    onAction = { viewModel.refresh(force = true, pathOverride = studyCardsPathOverride) }
                 )
             }
         } else {
-            items(filtered, key = { "${it.moduleId}_${it.id}" }) { card ->
+            itemsIndexed(filtered, key = { _, it -> it.id }) { idx, card ->
+                val accent = accentPalette[idx % accentPalette.size]
                 CeeCard(
                     onClick = {
-                        viewModel.openCard(card)
+                        viewModel.openCard(card, module)
                         onOpenCard(card)
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_topic_card_${card.id}")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .width(5.dp)
+                                .height(104.dp)
+                                .background(accent)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            StatusPill(
-                                text = "${card.subject} • ${card.chapter}",
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (card.images.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 StatusPill(
-                                    text = "${card.images.size} img",
+                                    text = card.subject,
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    icon = Icons.Rounded.Image
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                StatusPill(
+                                    text = card.chapter,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                        Text(card.title, style = MaterialTheme.typography.titleMedium)
-                        if (card.subheading.isNotBlank()) {
                             Text(
-                                card.subheading,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = card.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
                             )
-                        }
-                        val pearlCount = card.examPearls.size + card.importantPoints.size
-                        if (pearlCount > 0 || card.flashcards.isNotEmpty()) {
-                            Text(
-                                text = "$pearlCount high-yield points • ${card.flashcards.size} flashcards",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (card.flashcards.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Style,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = CeeColors.StudyMnemonicAccent
+                                        )
+                                        Text(
+                                            "${card.flashcards.size} flashcards",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CeeColors.StudyMnemonicAccent
+                                        )
+                                    }
+                                }
+                                if (card.images.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Image,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = CeeColors.StudyQuickAccent
+                                        )
+                                        Text(
+                                            "${card.images.size} media",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CeeColors.StudyQuickAccent
+                                        )
+                                    }
+                                }
+                                if (card.selfTest.isNotEmpty()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = CeeColors.StudySelfTestAccent
+                                        )
+                                        Text(
+                                            "${card.selfTest.size} self-test",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CeeColors.StudySelfTestAccent
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

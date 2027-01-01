@@ -56,6 +56,7 @@ data class DashboardStatistics(
     val wrongQuestionsCount: Int = 0,
     val currentStreakDays: Int = 0,
     val totalStudyMinutes: Long = 0L,
+    val avgSecondsPerQuestion: Double = 0.0,
     val averageExamScorePercentage: Double = 0.0,
     val recentResults: List<MockExamResult> = emptyList()
 )
@@ -68,5 +69,6 @@ data class AnalyticsReport(
     val chapterAccuracy: List<SubjectPerformance> = emptyList(),
     val strongestSubjects: List<SubjectPerformance> = emptyList(),
     val weakestSubjects: List<SubjectPerformance> = emptyList(),
+    val recentExamScores: List<MockExamResult> = emptyList(),
     val recommendations: List<String> = emptyList()
 )

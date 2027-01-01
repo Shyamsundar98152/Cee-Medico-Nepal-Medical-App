@@ -83,12 +83,12 @@ class AuthRepositoryImpl(
                 profileUpdates["name"] = displayName
                 profileUpdates["displayName"] = displayName
             }
-            if (photoUrl.isNotBlank()) profileUpdates["photoUrl"] = photoUrl
+            if (photoUrl.isNotBlank()) {
+                profileUpdates["photoUrl"] = photoUrl
+                profileUpdates["photoURL"] = photoUrl
+            }
             if (!profileSnap.hasChild("role")) profileUpdates["role"] = "student"
             if (!profileSnap.hasChild("createdAt")) profileUpdates["createdAt"] = now
-            if (!profileSnap.hasChild("selectedCourse")) {
-                profileUpdates["selectedCourse"] = ExamModule.NMCLE.id
-            }
 
             db.getReference(FirebasePaths.userProfilePath(uid))
                 .updateChildren(profileUpdates)
@@ -98,12 +98,17 @@ class AuthRepositoryImpl(
             //    Rule requires !data.exists(), uid == auth.uid, status == 'demo', and hasChildren(['uid','status','registeredAt'])
             val accessSnap = existing.child("access")
             if (!accessSnap.exists()) {
+                val demoExpires = now + AccessControlEvaluator.ONE_DAY_MILLIS
                 val initialAccess = mapOf(
                     "uid" to uid,
+                    "name" to displayName.ifBlank { "Student" },
+                    "email" to email,
                     "status" to "demo",
+                    "plan" to "1-Day Free Demo",
                     "registeredAt" to now,
                     "demoStartedAt" to now,
-                    "demoExpiresAt" to (now + AccessControlEvaluator.ONE_DAY_MILLIS)
+                    "demoExpiresAt" to demoExpires,
+                    "expiresAt" to demoExpires
                 )
                 db.getReference(FirebasePaths.userAccessPath(uid))
                     .setValue(initialAccess)
@@ -129,6 +134,81 @@ class AuthRepositoryImpl(
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to update selectedCourse in RTDB", e)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun updatePublicName(uid: String, publicName: String): Result<Unit> {
+        val clean = publicName.trim().replace(Regex("\\s+"), " ")
+        if (clean.length < 2 || clean.length > 24) {
+            return Result.failure(IllegalArgumentException("Choose a public name between 2 and 24 characters."))
+        }
+        return try {
+            val db = firebaseService.database
+            db.getReference(FirebasePaths.userPublicNamePath(uid))
+                .setValue(clean)
+                .await()
+
+            // Replace old displayed names in user's existing leaderboard rows where owner-write is allowed.
+            runCatching {
+                val lbSnap = db.getReference(FirebasePaths.LEADERBOARD)
+                    .orderByChild("uid")
+                    .equalTo(uid)
+                    .get()
+                    .await()
+                val updates = mutableMapOf<String, Any>()
+                for (child in lbSnap.children) {
+                    val key = child.key ?: continue
+                    updates["$key/name"] = clean
+                }
+                if (updates.isNotEmpty()) {
+                    db.getReference(FirebasePaths.LEADERBOARD).updateChildren(updates).await()
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Partial update: could not update historical leaderboard rows", err)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update publicName", e)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteUserAccountData(uid: String): Result<Unit> {
+        return try {
+            val db = firebaseService.database
+            runCatching {
+                val lbSnap = db.getReference(FirebasePaths.LEADERBOARD)
+                    .orderByChild("uid")
+                    .equalTo(uid)
+                    .get()
+                    .await()
+                val lbUpdates = mutableMapOf<String, Any?>()
+                for (child in lbSnap.children) {
+                    val key = child.key ?: continue
+                    lbUpdates[key] = null
+                }
+                if (lbUpdates.isNotEmpty()) {
+                    db.getReference(FirebasePaths.LEADERBOARD).updateChildren(lbUpdates).await()
+                }
+            }
+            runCatching {
+                db.getReference(FirebasePaths.studentStudyProgressPath(uid)).removeValue().await()
+            }
+            db.getReference(FirebasePaths.userRootPath(uid)).removeValue().await()
+
+            // Attempt to delete Firebase Auth user; if re-auth required, still sign out cleanly.
+            runCatching {
+                firebaseService.auth.currentUser?.delete()?.await()
+            }
+            firebaseService.auth.signOut()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete user account data", e)
             Result.failure(e)
         }
     }

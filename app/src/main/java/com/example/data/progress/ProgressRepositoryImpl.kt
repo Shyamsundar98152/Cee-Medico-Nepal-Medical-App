@@ -14,12 +14,15 @@ import com.example.domain.model.ExamModule
 import com.example.domain.model.McqQuestion
 import com.example.domain.model.WrongQuestionRecord
 import com.example.domain.repository.ProgressRepository
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.ServerValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.net.URLEncoder
 
 class ProgressRepositoryImpl(
     private val firebaseService: FirebaseService,
@@ -70,7 +73,7 @@ class ProgressRepositoryImpl(
         val module = ExamModule.fromId(question.moduleId)
         try {
             firebaseService.database
-                .getReference("${FirebasePaths.userAttemptedPath(uid, module)}/${question.id}")
+                .getReference("${FirebasePaths.userAttemptedPath(uid, module)}/${safeRtdbKey(question.id)}")
                 .setValue(
                     mapOf(
                         "questionId" to question.id,
@@ -110,6 +113,38 @@ class ProgressRepositoryImpl(
             )
             progressDao.upsertWrongQuestion(entity)
             syncWrongQuestionOrQueue(uid, module, entity)
+        }
+    }
+
+    override suspend fun flagQuestion(uid: String, question: McqQuestion, flagged: Boolean): Result<Boolean> {
+        return try {
+            val qKey = safeRtdbKey(question.id)
+            val ref = firebaseService.database
+                .getReference("${FirebasePaths.QUESTION_FLAGS}/$qKey/$uid")
+            if (flagged) {
+                val userEmail = firebaseService.auth.currentUser?.email.orEmpty()
+                ref.setValue(
+                    mapOf(
+                        "questionId" to question.id,
+                        "question" to question.question,
+                        "subject" to question.subject,
+                        "module" to question.moduleId,
+                        "userId" to uid,
+                        "userEmail" to userEmail,
+                        "status" to "open",
+                        "flaggedAt" to ServerValue.TIMESTAMP
+                    )
+                ).await()
+                Result.success(true)
+            } else {
+                ref.removeValue().await()
+                Result.success(false)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update question flag", e)
+            Result.failure(e)
         }
     }
 
@@ -162,7 +197,7 @@ class ProgressRepositoryImpl(
         syncBookmarkOrQueue(uid, module, updated)
         try {
             firebaseService.database
-                .getReference("${FirebasePaths.userPersonalNotesPath(uid, module)}/$bookmarkId")
+                .getReference("${FirebasePaths.userPersonalNotesPath(uid, module)}/${safeRtdbKey(bookmarkId)}")
                 .setValue(
                     mapOf(
                         "targetId" to existing.targetId,
@@ -179,7 +214,7 @@ class ProgressRepositoryImpl(
         progressDao.deleteBookmark(bookmarkId)
         try {
             firebaseService.database
-                .getReference("${FirebasePaths.userBookmarksPath(uid, module)}/$bookmarkId")
+                .getReference("${FirebasePaths.userBookmarksPath(uid, module)}/${safeRtdbKey(bookmarkId)}")
                 .removeValue()
                 .await()
         } catch (e: Exception) {
@@ -209,7 +244,7 @@ class ProgressRepositoryImpl(
         syncWrongQuestionOrQueue(uid, module, updated)
         try {
             firebaseService.database
-                .getReference("${FirebasePaths.userPersonalNotesPath(uid, module)}/$wrongId")
+                .getReference("${FirebasePaths.userPersonalNotesPath(uid, module)}/${safeRtdbKey(wrongId)}")
                 .setValue(
                     mapOf(
                         "targetId" to existing.questionId,
@@ -223,12 +258,17 @@ class ProgressRepositoryImpl(
     }
 
     override suspend fun markWrongQuestionResolved(uid: String, module: ExamModule, wrongId: String) {
+        val existing = progressDao.getWrongQuestion(wrongId)
         progressDao.deleteWrongQuestion(wrongId)
         try {
-            firebaseService.database
-                .getReference("${FirebasePaths.userWrongQuestionsPath(uid, module)}/$wrongId")
+            val db = firebaseService.database
+            db.getReference("${FirebasePaths.userWrongQuestionsPath(uid, module)}/${safeRtdbKey(wrongId)}")
                 .removeValue()
                 .await()
+            val qid = existing?.questionId ?: wrongId.removePrefix("${uid}_${module.id}_")
+            val safeQid = safeRtdbKey(qid)
+            db.getReference("${FirebasePaths.userRevisionWrongPath(uid)}/$safeQid").removeValue()
+            db.getReference("${FirebasePaths.userRevisionUnattemptedPath(uid)}/$safeQid").removeValue()
         } catch (_: Exception) {
             progressDao.enqueueSyncAction(
                 PendingSyncEntity(
@@ -236,7 +276,7 @@ class ProgressRepositoryImpl(
                     moduleId = module.id,
                     actionType = "DELETE_WRONG",
                     targetKey = wrongId,
-                    payloadJson = "",
+                    payloadJson = existing?.questionId ?: "",
                     createdAtMillis = System.currentTimeMillis()
                 )
             )
@@ -255,7 +295,7 @@ class ProgressRepositoryImpl(
                     }
                     "DELETE_BOOKMARK" -> {
                         firebaseService.database
-                            .getReference("${FirebasePaths.userBookmarksPath(uid, module)}/${item.targetKey}")
+                            .getReference("${FirebasePaths.userBookmarksPath(uid, module)}/${safeRtdbKey(item.targetKey)}")
                             .removeValue()
                             .await()
                     }
@@ -264,10 +304,14 @@ class ProgressRepositoryImpl(
                         if (w != null) pushWrongToRtdb(uid, module, w)
                     }
                     "DELETE_WRONG" -> {
-                        firebaseService.database
-                            .getReference("${FirebasePaths.userWrongQuestionsPath(uid, module)}/${item.targetKey}")
+                        val db = firebaseService.database
+                        db.getReference("${FirebasePaths.userWrongQuestionsPath(uid, module)}/${safeRtdbKey(item.targetKey)}")
                             .removeValue()
                             .await()
+                        val qid = item.payloadJson.ifBlank { item.targetKey.removePrefix("${uid}_${module.id}_") }
+                        val safeQid = safeRtdbKey(qid)
+                        db.getReference("${FirebasePaths.userRevisionWrongPath(uid)}/$safeQid").removeValue()
+                        db.getReference("${FirebasePaths.userRevisionUnattemptedPath(uid)}/$safeQid").removeValue()
                     }
                 }
                 progressDao.deleteSyncAction(item.id)
@@ -287,7 +331,6 @@ class ProgressRepositoryImpl(
                 val id = child.key ?: continue
                 val remoteUpdated = (child.child("updatedAtMillis").value as? Number)?.toLong() ?: 0L
                 val local = progressDao.getBookmark(id)
-                // Never overwrite newer local unsynced changes
                 if (local == null || remoteUpdated > local.updatedAtMillis) {
                     progressDao.upsertBookmark(
                         BookmarkEntity(
@@ -308,40 +351,75 @@ class ProgressRepositoryImpl(
                 }
             }
 
+            // Pull legacy module-scoped revision questions
             val wrongSnap = db.getReference(FirebasePaths.userWrongQuestionsPath(uid, module)).get().await()
-            for (child in wrongSnap.children) {
-                val id = child.key ?: continue
-                val remoteTime = (child.child("lastAttemptedAtMillis").value as? Number)?.toLong() ?: 0L
-                val local = progressDao.getWrongQuestion(id)
-                if (local == null || remoteTime > local.lastAttemptedAtMillis) {
-                    val options = child.child("options").children.mapNotNull { it.value?.toString() }
-                    progressDao.upsertWrongQuestion(
-                        WrongQuestionEntity(
-                            id = id,
-                            userId = uid,
-                            moduleId = module.id,
-                            questionId = child.child("questionId").value?.toString() ?: id,
-                            subject = child.child("subject").value?.toString() ?: "General",
-                            chapter = child.child("chapter").value?.toString() ?: "",
-                            topic = child.child("topic").value?.toString() ?: "",
-                            questionText = child.child("questionText").value?.toString() ?: "",
-                            optionsJson = json.encodeToString(options),
-                            correctIndex = (child.child("correctIndex").value as? Number)?.toInt() ?: 0,
-                            lastSelectedIndex = (child.child("lastSelectedIndex").value as? Number)?.toInt(),
-                            wasSkipped = child.child("wasSkipped").value as? Boolean ?: false,
-                            explanation = child.child("explanation").value?.toString() ?: "",
-                            personalNote = child.child("personalNote").value?.toString() ?: "",
-                            attemptCount = (child.child("attemptCount").value as? Number)?.toInt() ?: 1,
-                            lastAttemptedAtMillis = remoteTime,
-                            syncedToServer = true
-                        )
-                    )
-                }
-            }
+            pullRevisionChildren(wrongSnap, uid, module, defaultWasSkipped = false)
+
+            // Pull website-compatible structured revisionQuestions/wrong & revisionQuestions/unattempted
+            val structuredWrongSnap = db.getReference(FirebasePaths.userRevisionWrongPath(uid)).get().await()
+            pullRevisionChildren(structuredWrongSnap, uid, module, defaultWasSkipped = false)
+
+            val structuredUnattemptedSnap = db.getReference(FirebasePaths.userRevisionUnattemptedPath(uid)).get().await()
+            pullRevisionChildren(structuredUnattemptedSnap, uid, module, defaultWasSkipped = true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.d(TAG, "Unable to pull user progress from RTDB: ${e.message}")
+        }
+    }
+
+    private suspend fun pullRevisionChildren(
+        snap: DataSnapshot,
+        uid: String,
+        module: ExamModule,
+        defaultWasSkipped: Boolean
+    ) {
+        if (!snap.exists()) return
+        for (child in snap.children) {
+            val rawKey = child.key ?: continue
+            val itemModule = child.child("module").value?.toString()
+                ?: child.child("moduleId").value?.toString()
+            if (!itemModule.isNullOrBlank() && ExamModule.fromId(itemModule) != module) continue
+
+            val questionId = child.child("questionId").value?.toString()
+                ?: child.child("id").value?.toString()
+                ?: rawKey
+            val canonicalId = if (rawKey.startsWith("${uid}_${module.id}_")) rawKey else "${uid}_${module.id}_$questionId"
+            val remoteTime = (child.child("lastAttemptedAtMillis").value as? Number)?.toLong()
+                ?: (child.child("savedAt").value as? Number)?.toLong()
+                ?: 0L
+            val local = progressDao.getWrongQuestion(canonicalId)
+            if (local == null || remoteTime > local.lastAttemptedAtMillis) {
+                val options = child.child("options").children.mapNotNull { it.value?.toString() }
+                val questionText = child.child("questionText").value?.toString()
+                    ?: child.child("question").value?.toString()
+                    ?: ""
+                val correctIdx = (child.child("correctIndex").value as? Number)?.toInt()
+                    ?: (child.child("correct").value as? Number)?.toInt()
+                    ?: 0
+                val wasSkipped = (child.child("wasSkipped").value as? Boolean) ?: defaultWasSkipped
+                progressDao.upsertWrongQuestion(
+                    WrongQuestionEntity(
+                        id = canonicalId,
+                        userId = uid,
+                        moduleId = module.id,
+                        questionId = questionId,
+                        subject = child.child("subject").value?.toString() ?: "General",
+                        chapter = child.child("chapter").value?.toString() ?: "",
+                        topic = child.child("topic").value?.toString() ?: "",
+                        questionText = questionText,
+                        optionsJson = json.encodeToString(options),
+                        correctIndex = correctIdx,
+                        lastSelectedIndex = (child.child("lastSelectedIndex").value as? Number)?.toInt(),
+                        wasSkipped = wasSkipped,
+                        explanation = child.child("explanation").value?.toString() ?: "",
+                        personalNote = child.child("personalNote").value?.toString() ?: "",
+                        attemptCount = (child.child("attemptCount").value as? Number)?.toInt() ?: 1,
+                        lastAttemptedAtMillis = remoteTime,
+                        syncedToServer = true
+                    )
+                )
+            }
         }
     }
 
@@ -377,7 +455,7 @@ class ProgressRepositoryImpl(
             "updatedAtMillis" to entity.updatedAtMillis
         )
         firebaseService.database
-            .getReference("${FirebasePaths.userBookmarksPath(uid, module)}/${entity.id}")
+            .getReference("${FirebasePaths.userBookmarksPath(uid, module)}/${safeRtdbKey(entity.id)}")
             .setValue(map)
             .await()
         progressDao.upsertBookmark(entity.copy(syncedToServer = true))
@@ -406,29 +484,56 @@ class ProgressRepositoryImpl(
         } catch (_: Exception) {
             emptyList()
         }
-        val map = mapOf(
-            "id" to entity.id,
-            "userId" to uid,
-            "moduleId" to module.id,
+        val db = firebaseService.database
+        val structuredPayload = mapOf(
+            "id" to entity.questionId,
             "questionId" to entity.questionId,
-            "subject" to entity.subject,
-            "chapter" to entity.chapter,
-            "topic" to entity.topic,
+            "module" to module.id,
+            "moduleId" to module.id,
+            "question" to entity.questionText,
             "questionText" to entity.questionText,
             "options" to options,
+            "correct" to entity.correctIndex,
             "correctIndex" to entity.correctIndex,
             "lastSelectedIndex" to entity.lastSelectedIndex,
             "wasSkipped" to entity.wasSkipped,
             "explanation" to entity.explanation,
+            "subject" to entity.subject,
+            "chapter" to entity.chapter,
+            "topic" to entity.topic,
             "personalNote" to entity.personalNote,
             "attemptCount" to entity.attemptCount,
+            "savedAt" to entity.lastAttemptedAtMillis,
             "lastAttemptedAtMillis" to entity.lastAttemptedAtMillis
         )
-        firebaseService.database
-            .getReference("${FirebasePaths.userWrongQuestionsPath(uid, module)}/${entity.id}")
-            .setValue(map)
-            .await()
+        val safeQid = safeRtdbKey(entity.questionId)
+        val bucketPath = if (entity.wasSkipped) {
+            FirebasePaths.userRevisionUnattemptedPath(uid)
+        } else {
+            FirebasePaths.userRevisionWrongPath(uid)
+        }
+        db.getReference("$bucketPath/$safeQid").setValue(structuredPayload).await()
+        if (!entity.wasSkipped) {
+            db.getReference("${FirebasePaths.userRevisionUnattemptedPath(uid)}/$safeQid").removeValue()
+        }
+        // Keep legacy module path synced as well
+        db.getReference("${FirebasePaths.userWrongQuestionsPath(uid, module)}/${safeRtdbKey(entity.id)}")
+            .setValue(structuredPayload)
         progressDao.upsertWrongQuestion(entity.copy(syncedToServer = true))
+    }
+
+    private fun safeRtdbKey(raw: String): String {
+        return try {
+            URLEncoder.encode(raw, "UTF-8")
+                .replace(".", "%2E")
+                .replace("#", "%23")
+                .replace("$", "%24")
+                .replace("[", "%5B")
+                .replace("]", "%5D")
+                .replace("/", "%2F")
+        } catch (_: Exception) {
+            raw.replace(Regex("[.#$\\[\\]/]"), "_")
+        }
     }
 
     private fun BookmarkEntity.toDomain() = BookmarkRecord(

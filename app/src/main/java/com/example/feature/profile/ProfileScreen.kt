@@ -18,8 +18,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,14 +31,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -52,17 +66,39 @@ import com.example.feature.session.SessionState
 fun ProfileScreen(
     session: SessionState,
     onSelectModule: (ExamModule) -> Unit,
+    onUpdatePublicName: (String) -> Unit,
+    onRefreshAccess: () -> Unit,
+    onDeleteAccount: ((String) -> Unit) -> Unit,
+    onClearActionMessage: () -> Unit,
     onOpenSubscription: () -> Unit,
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
+    var publicNameInput by remember(session.profile.publicName, session.profile.name) {
+        mutableStateOf(session.profile.effectivePublicName())
+    }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(session.actionMessage) {
+        val msg = session.actionMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        onClearActionMessage()
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Student Profile") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("profile_back_btn")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = onRefreshAccess, modifier = Modifier.testTag("profile_refresh_btn")) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh account status")
                     }
                 }
             )
@@ -127,8 +163,46 @@ fun ProfileScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.Badge, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Text("Public Leaderboard Name", style = MaterialTheme.typography.titleMedium)
+                    }
                     Text(
-                        text = "Selected Examination Module",
+                        text = "Shown on Daily Ranking and National Leaderboard (2–24 characters). Updates existing leaderboard rows you own.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = publicNameInput,
+                        onValueChange = { if (it.length <= 24) publicNameInput = it },
+                        label = { Text("Public display name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_public_name_input")
+                    )
+                    Button(
+                        onClick = { onUpdatePublicName(publicNameInput) },
+                        enabled = publicNameInput.trim().length in 2..24,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_save_public_name_btn")
+                    ) {
+                        Text("Save Public Name")
+                    }
+                }
+            }
+
+            CeeCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Selected Examination Course",
                         style = MaterialTheme.typography.titleMedium
                     )
                     ModuleSelectorChips(
@@ -170,15 +244,17 @@ fun ProfileScreen(
                         Spacer(Modifier.height(4.dp))
                         Button(
                             onClick = onOpenSubscription,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_subscription_btn")
                         ) {
                             Icon(Icons.Rounded.WorkspacePremium, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 if (session.access.status == AccountStatus.PENDING) {
-                                    "View Payment Status"
+                                    "View Subscription Status"
                                 } else {
-                                    "Upgrade / Renew via eSewa"
+                                    "Upgrade / Activate via WhatsApp"
                                 }
                             )
                         }
@@ -205,14 +281,54 @@ fun ProfileScreen(
                 onClick = onSignOut,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = CeeColors.Error)
+                    .height(50.dp)
+                    .testTag("profile_signout_btn"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
             ) {
                 Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Sign Out", fontWeight = FontWeight.SemiBold)
             }
+
+            OutlinedButton(
+                onClick = { showDeleteConfirm = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("profile_delete_account_btn"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CeeColors.Error)
+            ) {
+                Icon(Icons.Rounded.DeleteForever, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Delete Account & Data", fontWeight = FontWeight.SemiBold)
+            }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Account & Data") },
+            text = {
+                Text("Delete your account data (bookmarks, personal notes, exam history, selected course, study progress, and leaderboard entries)? This cannot be undone.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteAccount { _ -> }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete Permanently")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,11 +30,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.StrikethroughS
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,11 +50,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +69,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.NepalTime
@@ -69,7 +79,10 @@ import com.example.core.design.CeeColors
 import com.example.core.design.CeeEmptyState
 import com.example.core.design.MedicalAsyncImage
 import com.example.core.design.StatusPill
+import com.example.core.design.ZoomableImageDialog
+import com.example.domain.model.McqQuestion
 import com.example.domain.model.QuestionPaletteState
+import com.example.domain.model.StudyImage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,11 +93,20 @@ fun MockExamScreen(
 ) {
     val exam by viewModel.activeExam.collectAsStateWithLifecycle()
     val isSubmitting by viewModel.isSubmitting.collectAsStateWithLifecycle()
+    val flagMessage by viewModel.flagMessage.collectAsStateWithLifecycle()
     val state = exam
 
     var showPalette by remember { mutableStateOf(false) }
     var showSubmitConfirm by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
+    var zoomImageUrl by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(flagMessage) {
+        val msg = flagMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearFlagMessage()
+    }
 
     BackHandler { showExitConfirm = true }
 
@@ -98,25 +120,43 @@ fun MockExamScreen(
         return
     }
 
-    val question = state.questions[state.currentIndex]
-    val selectedOpt = state.selectedAnswers[question.id]
-    val isMarked = state.markedForReview.contains(question.id)
-    val labels = listOf("A", "B", "C", "D", "E")
+    val safeIndex = state.currentIndex.coerceIn(0, state.questions.lastIndex)
+    val pagerState = rememberPagerState(
+        initialPage = safeIndex,
+        pageCount = { state.questions.size }
+    )
+
+    // Sync ViewModel index (Prev/Next/Palette) -> HorizontalPager smoothly
+    LaunchedEffect(safeIndex, state.questions.size) {
+        if (pagerState.currentPage != safeIndex) {
+            pagerState.animateScrollToPage(safeIndex)
+        }
+    }
+
+    // Sync HorizontalPager user swipe -> ViewModel index
+    LaunchedEffect(pagerState.settledPage) {
+        if (pagerState.settledPage != state.currentIndex) {
+            viewModel.jumpToQuestion(pagerState.settledPage)
+        }
+    }
 
     Scaffold(
         modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(
-                            text = "Q ${state.currentIndex + 1} / ${state.questions.size}",
+                            text = "Q ${safeIndex + 1} / ${state.questions.size}",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
                             text = state.config.title,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -157,97 +197,37 @@ fun MockExamScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Column(
+            HorizontalPager(
+                state = pagerState,
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StatusPill(
-                        text = question.subject.ifBlank { "General" },
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row {
-                        IconButton(onClick = { viewModel.toggleMarkForReview() }) {
-                            Icon(
-                                imageVector = if (isMarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                contentDescription = "Mark for review",
-                                tint = if (isMarked) CeeColors.Warning else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (selectedOpt != null) {
-                            IconButton(onClick = { viewModel.clearAnswer() }) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "Clear answer")
-                            }
-                        }
-                    }
-                }
-
-                Text(
-                    text = question.question,
-                    style = MaterialTheme.typography.titleMedium
+                    .fillMaxWidth()
+                    .testTag("mock_question_pager"),
+                beyondViewportPageCount = 1
+            ) { pageIndex ->
+                val q = state.questions[pageIndex]
+                MockQuestionPage(
+                    question = q,
+                    selectedOpt = state.selectedAnswers[q.id],
+                    isMarked = state.markedForReview.contains(q.id),
+                    isFlagged = state.flaggedQuestionIds.contains(q.id),
+                    eliminated = state.eliminatedOptions[q.id].orEmpty(),
+                    onSelectOption = { idx ->
+                        if (state.currentIndex != pageIndex) viewModel.jumpToQuestion(pageIndex)
+                        viewModel.selectAnswer(idx)
+                    },
+                    onToggleStrike = { idx -> viewModel.toggleStrikeOption(q.id, idx) },
+                    onToggleMark = {
+                        if (state.currentIndex != pageIndex) viewModel.jumpToQuestion(pageIndex)
+                        viewModel.toggleMarkForReview()
+                    },
+                    onToggleFlag = { viewModel.toggleFlag(q) },
+                    onClearAnswer = {
+                        if (state.currentIndex != pageIndex) viewModel.jumpToQuestion(pageIndex)
+                        viewModel.clearAnswer()
+                    },
+                    onZoomImage = { zoomImageUrl = q.imageUrl }
                 )
-
-                if (question.imageUrl.isNotBlank()) {
-                    CeeCard(modifier = Modifier.fillMaxWidth()) {
-                        MedicalAsyncImage(
-                            url = question.imageUrl,
-                            contentDescription = "Question image",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f),
-                            contentScale = ContentScale.Fit
-                        )
-                    }
-                }
-
-                question.options.forEachIndexed { idx, optText ->
-                    val chosen = selectedOpt == idx
-                    Surface(
-                        onClick = { viewModel.selectAnswer(idx) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("mock_option_$idx"),
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (chosen) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        border = BorderStroke(
-                            width = if (chosen) 2.dp else 1.dp,
-                            color = if (chosen) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                            }
-                        )
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = "${labels.getOrElse(idx) { "${idx + 1}" }}.",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = optText,
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
             }
 
             Surface(tonalElevation = 4.dp) {
@@ -259,7 +239,7 @@ fun MockExamScreen(
                 ) {
                     OutlinedButton(
                         onClick = { viewModel.previousQuestion() },
-                        enabled = state.currentIndex > 0,
+                        enabled = safeIndex > 0,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -268,7 +248,7 @@ fun MockExamScreen(
                     }
                     OutlinedButton(
                         onClick = { viewModel.nextQuestion() },
-                        enabled = state.currentIndex < state.questions.lastIndex,
+                        enabled = safeIndex < state.questions.lastIndex,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Next")
@@ -334,9 +314,11 @@ fun MockExamScreen(
                             modifier = Modifier.size(48.dp),
                             shape = RoundedCornerShape(12.dp),
                             color = bg,
-                            border = if (index == state.currentIndex) {
+                            border = if (index == safeIndex) {
                                 BorderStroke(2.dp, MaterialTheme.colorScheme.onBackground)
-                            } else null
+                            } else {
+                                null
+                            }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
@@ -401,6 +383,150 @@ fun MockExamScreen(
                 }
             }
         )
+    }
+
+    if (zoomImageUrl != null) {
+        ZoomableImageDialog(
+            image = StudyImage(url = zoomImageUrl!!, caption = state.config.title),
+            onDismiss = { zoomImageUrl = null }
+        )
+    }
+}
+
+@Composable
+private fun MockQuestionPage(
+    question: McqQuestion,
+    selectedOpt: Int?,
+    isMarked: Boolean,
+    isFlagged: Boolean,
+    eliminated: Set<Int>,
+    onSelectOption: (Int) -> Unit,
+    onToggleStrike: (Int) -> Unit,
+    onToggleMark: () -> Unit,
+    onToggleFlag: () -> Unit,
+    onClearAnswer: () -> Unit,
+    onZoomImage: () -> Unit
+) {
+    val labels = listOf("A", "B", "C", "D", "E")
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusPill(
+                text = question.subject.ifBlank { "General" },
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggleFlag) {
+                    Icon(
+                        imageVector = if (isFlagged) Icons.Rounded.Flag else Icons.Outlined.Flag,
+                        contentDescription = "Flag question",
+                        tint = if (isFlagged) CeeColors.Error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onToggleMark) {
+                    Icon(
+                        imageVector = if (isMarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = "Mark for review",
+                        tint = if (isMarked) CeeColors.Warning else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (selectedOpt != null) {
+                    IconButton(onClick = onClearAnswer) {
+                        Icon(Icons.Rounded.Clear, contentDescription = "Clear answer")
+                    }
+                }
+            }
+        }
+
+        Text(
+            text = question.question,
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        if (question.imageUrl.isNotBlank()) {
+            CeeCard(
+                onClick = onZoomImage,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MedicalAsyncImage(
+                    url = question.imageUrl,
+                    contentDescription = "Question image",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f),
+                    contentScale = ContentScale.Fit
+                )
+            }
+        }
+
+        question.options.forEachIndexed { idx, optText ->
+            val chosen = selectedOpt == idx
+            val isStruck = idx in eliminated
+            val textColor = if (chosen) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+            Surface(
+                onClick = { onSelectOption(idx) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("mock_option_$idx"),
+                shape = RoundedCornerShape(14.dp),
+                color = if (chosen) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = if (chosen) 2.dp else 1.dp,
+                    color = if (chosen) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "${labels.getOrElse(idx) { "${idx + 1}" }}.",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor
+                    )
+                    Text(
+                        text = optText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (isStruck) textColor.copy(alpha = 0.45f) else textColor,
+                        textDecoration = if (isStruck) TextDecoration.LineThrough else TextDecoration.None,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { onToggleStrike(idx) }) {
+                        Icon(
+                            imageVector = Icons.Rounded.StrikethroughS,
+                            contentDescription = "Strike out option",
+                            tint = if (isStruck) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

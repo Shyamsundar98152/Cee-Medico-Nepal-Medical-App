@@ -85,13 +85,16 @@ fun PyqBankScreen(
     val pyqList = remember(allQuestions) {
         allQuestions.filter { it.isPyq || it.year.isNotBlank() || it.source.contains("PYQ", ignoreCase = true) }
     }
+    var selectedSource by remember(module) { mutableStateOf<String?>(null) }
     val years = remember(pyqList) { pyqList.mapNotNull { it.year.takeIf { y -> y.isNotBlank() } }.distinct().sortedDescending() }
     val subjects = remember(pyqList) { pyqList.map { it.subject }.distinct().sorted() }
+    val sources = remember(pyqList) { pyqList.mapNotNull { it.source.takeIf { s -> s.isNotBlank() } }.distinct().sorted() }
 
-    val filtered = remember(pyqList, query, selectedYear, selectedSubject) {
+    val filtered = remember(pyqList, query, selectedYear, selectedSubject, selectedSource) {
         pyqList.filter { q ->
             (selectedYear == null || q.year == selectedYear) &&
                 (selectedSubject == null || q.subject == selectedSubject) &&
+                (selectedSource == null || q.source == selectedSource) &&
                 (query.isBlank() || q.question.contains(query, ignoreCase = true) || q.subject.contains(query, ignoreCase = true))
         }
     }
@@ -162,6 +165,27 @@ fun PyqBankScreen(
                                 selected = selectedSubject == subj,
                                 onClick = { selectedSubject = if (selectedSubject == subj) null else subj },
                                 label = { Text(subj) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (sources.isNotEmpty()) {
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            FilterChip(
+                                selected = selectedSource == null,
+                                onClick = { selectedSource = null },
+                                label = { Text("All Sets & Sources") }
+                            )
+                        }
+                        items(sources) { src ->
+                            FilterChip(
+                                selected = selectedSource == src,
+                                onClick = { selectedSource = if (selectedSource == src) null else src },
+                                label = { Text(src) }
                             )
                         }
                     }

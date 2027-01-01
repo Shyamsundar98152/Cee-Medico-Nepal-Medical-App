@@ -75,6 +75,8 @@ data class ActiveMockExamState(
     val selectedAnswers: Map<String, Int> = emptyMap(),
     val markedForReview: Set<String> = emptySet(),
     val visitedQuestionIds: Set<String> = emptySet(),
+    val eliminatedOptions: Map<String, Set<Int>> = emptyMap(),
+    val flaggedQuestionIds: Set<String> = emptySet(),
     val remainingSeconds: Long,
     val startedAtMillis: Long,
     val lastSavedAtMillis: Long

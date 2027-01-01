@@ -5,22 +5,23 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.di.AppContainer
 import com.example.domain.model.ExamModule
 import com.example.domain.model.StudyCard
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class StudyCardsViewModel(
     private val container: AppContainer,
     private val currentUserId: String
 ) : ViewModel() {
 
-    private val _selectedModule = MutableStateFlow(ExamModule.NMCLE)
+    private var currentPathOverride: String = ""
+    private var hasInitialized = false
+    private var bookmarkObserverJob: Job? = null
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
@@ -42,45 +43,57 @@ class StudyCardsViewModel(
     private val _isBookmarked = MutableStateFlow(false)
     val isBookmarked: StateFlow<Boolean> = _isBookmarked.asStateFlow()
 
-    val cards: StateFlow<List<StudyCard>> = _selectedModule
-        .flatMapLatest { module -> container.studyCardRepository.observeStudyCards(module) }
+    val cards: StateFlow<List<StudyCard>> = container.studyCardRepository
+        .observeStudyCards()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    fun setModule(module: ExamModule, pathOverride: String = "") {
-        if (_selectedModule.value != module) {
-            _selectedModule.value = module
-            refresh(module, pathOverride)
-            loadLastRead(module)
+    fun ensureLoaded(pathOverride: String = "") {
+        val cleanOverride = pathOverride.trim()
+        if (!hasInitialized || currentPathOverride != cleanOverride) {
+            hasInitialized = true
+            currentPathOverride = cleanOverride
+            refresh(force = false, pathOverride = cleanOverride)
+            loadLastRead()
         }
     }
 
-    fun loadLastRead(module: ExamModule = _selectedModule.value) {
+    fun loadLastRead() {
         viewModelScope.launch {
-            _lastReadCard.value = container.studyCardRepository.getLastReadCard(module)
+            _lastReadCard.value = container.studyCardRepository.getLastReadCard()
         }
     }
 
-    fun refresh(module: ExamModule = _selectedModule.value, pathOverride: String = "") {
+    fun refresh(force: Boolean = true, pathOverride: String = currentPathOverride) {
+        currentPathOverride = pathOverride.trim()
         viewModelScope.launch {
             _isRefreshing.value = true
             _refreshMessage.value = null
-            val res = container.studyCardRepository.refreshStudyCards(module, pathOverride)
+            val res = container.studyCardRepository.refreshStudyCards(
+                force = force,
+                customPath = currentPathOverride
+            )
+            container.studyCardRepository.syncStudentStudyProgress(currentUserId)
             if (res.isFailure) {
                 _refreshMessage.value = res.exceptionOrNull()?.localizedMessage
-                    ?: "Study cards path not available yet on server."
+                    ?: "Study notes path could not be loaded."
             }
+            loadLastRead()
             _isRefreshing.value = false
         }
     }
 
-    fun openCard(card: StudyCard) {
+    fun openCard(card: StudyCard, bookmarkModule: ExamModule = ExamModule.NMCLE) {
         _selectedCard.value = card
-        val compositeId = "${card.moduleId}_${card.id}"
+        val compositeId = "${StudyCard.GLOBAL_MODULE_ID}_${card.id}"
+        bookmarkObserverJob?.cancel()
         viewModelScope.launch {
-            container.studyCardRepository.markCardOpened(compositeId)
+            container.studyCardRepository.markCardOpened(currentUserId, card)
             _isCardCompleted.value = container.studyCardRepository.isCardCompleted(compositeId)
             _cardNote.value = container.studyCardRepository.getCardNote(compositeId)
-            container.progressRepository.observeBookmarks(currentUserId, ExamModule.fromId(card.moduleId))
+            loadLastRead()
+        }
+        bookmarkObserverJob = viewModelScope.launch {
+            container.progressRepository.observeBookmarks(currentUserId, bookmarkModule)
                 .collect { bookmarks ->
                     _isBookmarked.value = bookmarks.any {
                         it.targetType == "study_card" && it.targetId == card.id
@@ -89,29 +102,42 @@ class StudyCardsViewModel(
         }
     }
 
+    fun openAdjacentCard(offset: Int, bookmarkModule: ExamModule = ExamModule.NMCLE): Boolean {
+        val current = _selectedCard.value ?: return false
+        val list = cards.value
+        val idx = list.indexOfFirst { it.id == current.id }
+        if (idx < 0) return false
+        val next = list.getOrNull(idx + offset) ?: return false
+        openCard(next, bookmarkModule)
+        return true
+    }
+
+    fun adjacentState(card: StudyCard): Pair<Boolean, Boolean> {
+        val list = cards.value
+        val idx = list.indexOfFirst { it.id == card.id }
+        return Pair(idx > 0, idx >= 0 && idx < list.lastIndex)
+    }
+
     fun toggleCompleted(card: StudyCard) {
-        val compositeId = "${card.moduleId}_${card.id}"
         val next = !_isCardCompleted.value
         _isCardCompleted.value = next
         viewModelScope.launch {
-            container.studyCardRepository.setCardCompleted(compositeId, next)
+            container.studyCardRepository.setCardCompleted(currentUserId, card, next)
         }
     }
 
     fun saveNote(card: StudyCard, note: String) {
-        val compositeId = "${card.moduleId}_${card.id}"
         _cardNote.value = note
         viewModelScope.launch {
-            container.studyCardRepository.saveCardNote(compositeId, note)
+            container.studyCardRepository.saveCardNote(currentUserId, card, note)
         }
     }
 
-    fun toggleBookmark(card: StudyCard) {
+    fun toggleBookmark(card: StudyCard, bookmarkModule: ExamModule = ExamModule.NMCLE) {
         viewModelScope.launch {
-            val module = ExamModule.fromId(card.moduleId)
             val nowBookmarked = container.progressRepository.toggleBookmark(
                 uid = currentUserId,
-                module = module,
+                module = bookmarkModule,
                 targetType = "study_card",
                 targetId = card.id,
                 title = card.title,
