@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -64,9 +65,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.design.CeeCard
 import com.example.core.design.CeeColors
 import com.example.core.design.CeeEmptyState
+import com.example.core.design.LocalIsOnline
 import com.example.core.design.MedicalAsyncImage
 import com.example.core.design.StatusPill
 import com.example.core.design.ZoomableImageDialog
+import com.example.core.design.preloadImageUrls
 import com.example.domain.model.McqQuestion
 import com.example.domain.model.PracticeMode
 import com.example.domain.model.StudyImage
@@ -119,6 +122,16 @@ fun PracticeSessionScreen(
     LaunchedEffect(safeIndex, state.questions.size) {
         if (pagerState.currentPage != safeIndex) {
             pagerState.animateScrollToPage(safeIndex)
+        }
+    }
+
+    val context = LocalContext.current
+    val isOnline = LocalIsOnline.current
+    LaunchedEffect(safeIndex, state.questions.size, isOnline) {
+        if (isOnline) {
+            val upcomingUrls = (safeIndex..(safeIndex + 2).coerceAtMost(state.questions.lastIndex))
+                .mapNotNull { state.questions[it].imageUrl.takeIf { url -> url.isNotBlank() } }
+            preloadImageUrls(context, upcomingUrls)
         }
     }
 

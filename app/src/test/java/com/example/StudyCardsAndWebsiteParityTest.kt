@@ -135,4 +135,25 @@ class StudyCardsAndWebsiteParityTest {
         assertEquals(AccountStatus.PREMIUM, eval.status)
         assertTrue(eval.canAccessPremiumContent)
     }
+
+    @Test
+    fun `buildImageCandidates provides Drive fallbacks, https upgrade, relative origin, and fallbackUrl`() {
+        val driveCandidates = StudyUrlUtils.buildImageCandidates(
+            rawUrl = "https://drive.google.com/file/d/DriveId123/view",
+            fallbackUrl = "https://ceemediconepal.xyz/custom-endpoint/diagram"
+        )
+        assertEquals("https://drive.google.com/thumbnail?id=DriveId123&sz=w1600", driveCandidates[0])
+        assertTrue(driveCandidates.contains("https://lh3.googleusercontent.com/d/DriveId123=w1600"))
+        assertTrue(driveCandidates.contains("https://drive.google.com/uc?export=view&id=DriveId123"))
+        assertTrue(driveCandidates.contains("https://ceemediconepal.xyz/custom-endpoint/diagram"))
+
+        val httpCandidates = StudyUrlUtils.buildImageCandidates("http://example.com/heart.png")
+        assertEquals("https://example.com/heart.png", httpCandidates[0])
+        assertEquals("http://example.com/heart.png", httpCandidates[1])
+
+        assertEquals(
+            "https://ceemediconepal.xyz/images/ecg.png",
+            StudyUrlUtils.normalizeImageUrl("/images/ecg.png")
+        )
+    }
 }

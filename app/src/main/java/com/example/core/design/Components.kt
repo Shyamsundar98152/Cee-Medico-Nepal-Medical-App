@@ -39,9 +39,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,10 +68,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
+import coil.imageLoader
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.core.common.StudyUrlUtils
+import com.example.core.network.ConnectivityMonitor
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.ExamModule
 import com.example.domain.model.StudyImage
+import kotlinx.coroutines.delay
 
 @Composable
 fun CeeCard(
@@ -392,6 +402,25 @@ fun CeeErrorState(
     }
 }
 
+val LocalIsOnline = compositionLocalOf { true }
+
+fun preloadImageUrls(context: android.content.Context, urls: List<String>) {
+    if (urls.isEmpty()) return
+    val loader = context.imageLoader
+    urls.asSequence()
+        .flatMap { StudyUrlUtils.buildImageCandidates(it).take(1).asSequence() }
+        .distinct()
+        .forEach { resolved ->
+            val request = ImageRequest.Builder(context)
+                .data(resolved)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .networkCachePolicy(CachePolicy.ENABLED)
+                .build()
+            loader.enqueue(request)
+        }
+}
+
 @Composable
 fun MedicalAsyncImage(
     url: String,
@@ -400,18 +429,79 @@ fun MedicalAsyncImage(
     contentScale: ContentScale = ContentScale.Fit,
     fallbackUrl: String = ""
 ) {
-    val primary = remember(url) { StudyUrlUtils.normalizeImageUrl(url).ifBlank { url } }
-    val fallback = remember(fallbackUrl) {
-        val norm = StudyUrlUtils.normalizeImageUrl(fallbackUrl)
-        if (StudyUrlUtils.isLikelyImageUrl(norm)) norm else ""
+    val context = LocalContext.current
+    val isOnline = LocalIsOnline.current
+    val candidates = remember(url, fallbackUrl) {
+        StudyUrlUtils.buildImageCandidates(url, fallbackUrl)
     }
-    var activeUrl by remember(primary) { mutableStateOf(primary) }
+
+    var candidateIndex by remember(candidates) { mutableIntStateOf(0) }
+    var retryAttempt by remember(candidates) { mutableIntStateOf(0) }
+    var autoRetryCount by remember(candidates) { mutableIntStateOf(0) }
+    var isFailed by remember(candidates) { mutableStateOf(false) }
+
+    LaunchedEffect(isOnline, candidates) {
+        if (isOnline && isFailed && candidates.isNotEmpty()) {
+            isFailed = false
+            candidateIndex = 0
+            autoRetryCount = 0
+            retryAttempt++
+        }
+    }
+
+    LaunchedEffect(isOnline, isFailed, autoRetryCount, candidates) {
+        if (isOnline && isFailed && autoRetryCount < 2 && candidates.isNotEmpty()) {
+            delay(if (autoRetryCount == 0) 450L else 1500L)
+            isFailed = false
+            candidateIndex = 0
+            autoRetryCount++
+            retryAttempt++
+        }
+    }
+
+    val activeUrl = candidates.getOrNull(candidateIndex).orEmpty()
+    if (activeUrl.isBlank()) {
+        Box(
+            modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.BrokenImage,
+                contentDescription = "No valid image link",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+        return
+    }
+
+    val imageRequest = remember(activeUrl, retryAttempt) {
+        ImageRequest.Builder(context)
+            .data(activeUrl)
+            .crossfade(true)
+            .memoryCachePolicy(if (retryAttempt > 0) CachePolicy.WRITE_ONLY else CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .networkCachePolicy(CachePolicy.ENABLED)
+            .setParameter("retry", retryAttempt, memoryCacheKey = null)
+            .build()
+    }
 
     SubcomposeAsyncImage(
-        model = activeUrl,
+        model = imageRequest,
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,
+        onSuccess = {
+            isFailed = false
+            autoRetryCount = 0
+        },
+        onError = {
+            if (candidateIndex + 1 < candidates.size) {
+                candidateIndex++
+            } else {
+                isFailed = true
+            }
+        },
         loading = {
             Box(
                 modifier = Modifier
@@ -423,27 +513,63 @@ fun MedicalAsyncImage(
             }
         },
         error = {
-            if (fallback.isNotBlank() && activeUrl != fallback) {
-                activeUrl = fallback
-            } else {
+            val stillRetrying = (candidateIndex + 1 < candidates.size) || (isOnline && autoRetryCount < 2)
+            if (stillRetrying) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                }
+            } else {
+                val onlineNow = remember(isOnline, retryAttempt) {
+                    isOnline || ConnectivityMonitor(context).isCurrentlyOnline()
+                }
+                val triggerManualRetry: () -> Unit = {
+                    isFailed = false
+                    candidateIndex = 0
+                    autoRetryCount = 0
+                    retryAttempt++
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(onClick = triggerManualRetry)
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.BrokenImage,
-                            contentDescription = "Image unavailable",
+                            imageVector = if (onlineNow) Icons.Rounded.BrokenImage else Icons.Rounded.CloudOff,
+                            contentDescription = if (onlineNow) "Could not load image" else "Waiting for connection",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(26.dp)
                         )
                         Text(
-                            text = "Image unavailable offline",
+                            text = if (onlineNow) {
+                                "Could not load image"
+                            } else {
+                                "Offline — loads automatically when online"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
+                        OutlinedButton(onClick = triggerManualRetry) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry", style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }

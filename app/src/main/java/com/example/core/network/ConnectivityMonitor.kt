@@ -40,8 +40,15 @@ class ConnectivityMonitor(context: Context) {
                 trySend(isCurrentlyOnline())
             }
 
+            override fun onUnavailable() {
+                trySend(isCurrentlyOnline())
+            }
+
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                trySend(capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                trySend(
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                        isCurrentlyOnline()
+                )
             }
         }
 

@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,9 +83,11 @@ import com.example.core.common.StudyUrlUtils
 import com.example.core.design.CeeCard
 import com.example.core.design.CeeColors
 import com.example.core.design.CeeEmptyState
+import com.example.core.design.LocalIsOnline
 import com.example.core.design.MedicalAsyncImage
 import com.example.core.design.StatusPill
 import com.example.core.design.SwipeableImageGalleryDialog
+import com.example.core.design.preloadImageUrls
 import com.example.domain.model.ExamModule
 import com.example.domain.model.StudyCard
 import com.example.domain.model.StudyImage
@@ -132,6 +135,27 @@ fun StudyCardReaderScreen(
     val bodyFontSize = (15f * fontScale).sp
     val bodyLineHeight = (23f * fontScale).sp
     val (hasPrev, hasNext) = remember(current.id) { viewModel.adjacentState(current) }
+
+    val context = LocalContext.current
+    val isOnline = LocalIsOnline.current
+    LaunchedEffect(current.id, isOnline) {
+        if (isOnline) {
+            val urls = buildList {
+                current.images.forEach { m ->
+                    if (m.type != "video") {
+                        add(m.url)
+                        if (m.fallbackUrl.isNotBlank()) add(m.fallbackUrl)
+                    } else {
+                        StudyUrlUtils.extractYouTubeId(m.url)?.let { ytId ->
+                            add("https://img.youtube.com/vi/$ytId/hqdefault.jpg")
+                        }
+                    }
+                }
+                StudyUrlUtils.extractLinkedImagesFromText(current.notesText).linkedImages.forEach { add(it.url) }
+            }
+            preloadImageUrls(context, urls)
+        }
+    }
 
     val allMedia = current.images
     val topicMedia = remember(allMedia) {

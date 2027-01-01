@@ -104,6 +104,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.coil.compose)
+  implementation(libs.okhttp)
   implementation(libs.firebase.auth)
   implementation(libs.firebase.database)
   implementation(libs.firebase.messaging)

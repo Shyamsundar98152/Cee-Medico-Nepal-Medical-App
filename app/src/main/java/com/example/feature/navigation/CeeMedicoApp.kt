@@ -32,6 +32,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -59,6 +60,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.core.design.CeeCard
 import com.example.core.design.CeeMedicoTheme
+import com.example.core.design.LocalIsOnline
 import com.example.data.di.AppContainer
 import com.example.domain.model.AccountStatus
 import com.example.domain.model.ExamModule
@@ -120,24 +122,30 @@ fun CeeMedicoApp(
         initialValue = com.example.core.datastore.UserSettings()
     )
 
+    val isOnline by container.connectivityMonitor.isOnlineFlow.collectAsStateWithLifecycle(
+        initialValue = container.connectivityMonitor.isCurrentlyOnline()
+    )
+
     CeeMedicoTheme(
         themeMode = settings.themeMode,
         accentPreset = settings.accentPreset
     ) {
-        if (authUid.isNullOrBlank()) {
-            AuthScreen(
-                authRepository = container.authRepository,
-                onAuthenticated = {}
-            )
-        } else {
-            val uid = authUid!!
-            key(uid) {
-                AuthenticatedAppShell(
-                    uid = uid,
-                    container = container,
-                    pendingDeepLinkRoute = pendingDeepLinkRoute,
-                    onDeepLinkConsumed = onDeepLinkConsumed
+        CompositionLocalProvider(LocalIsOnline provides isOnline) {
+            if (authUid.isNullOrBlank()) {
+                AuthScreen(
+                    authRepository = container.authRepository,
+                    onAuthenticated = {}
                 )
+            } else {
+                val uid = authUid!!
+                key(uid) {
+                    AuthenticatedAppShell(
+                        uid = uid,
+                        container = container,
+                        pendingDeepLinkRoute = pendingDeepLinkRoute,
+                        onDeepLinkConsumed = onDeepLinkConsumed
+                    )
+                }
             }
         }
     }
