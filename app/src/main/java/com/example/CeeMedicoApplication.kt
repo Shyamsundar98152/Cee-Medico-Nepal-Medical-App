@@ -23,18 +23,49 @@ class CeeMedicoApplication : Application(), ImageLoaderFactory {
     }
 
     override fun newImageLoader(): ImageLoader {
+        val cookieStore = java.util.concurrent.ConcurrentHashMap<String, List<okhttp3.Cookie>>()
+        val inMemoryCookieJar = object : okhttp3.CookieJar {
+            override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+                if (cookies.isNotEmpty()) {
+                    val existing = cookieStore[url.host].orEmpty()
+                        .associateBy { it.name }
+                        .toMutableMap()
+                    cookies.forEach { existing[it.name] = it }
+                    cookieStore[url.host] = existing.values.toList()
+                }
+            }
+
+            override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+                return cookieStore[url.host].orEmpty().filter { it.expiresAt >= System.currentTimeMillis() }
+            }
+        }
+
         val okHttpClient = OkHttpClient.Builder()
             .followRedirects(true)
             .followSslRedirects(true)
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .cookieJar(inMemoryCookieJar)
+            .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
-                    .header("User-Agent", IMAGE_USER_AGENT)
-                    .header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                    .build()
-                chain.proceed(req)
+                val original = chain.request()
+                val host = original.url.host.lowercase()
+                val userAgent = if (host.contains("wikimedia.org") || host.contains("wikipedia.org")) {
+                    WIKIMEDIA_USER_AGENT
+                } else {
+                    BROWSER_USER_AGENT
+                }
+                val builder = original.newBuilder()
+                    .header("User-Agent", userAgent)
+                    .header("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.9,*/*;q=0.5")
+                    .header("Accept-Language", "en-US,en;q=0.9")
+                if (host.contains("ceemediconepal.xyz")) {
+                    builder.header("Referer", "https://ceemediconepal.xyz/")
+                } else {
+                    builder.removeHeader("Referer")
+                }
+                chain.proceed(builder.build())
             }
             .build()
 
@@ -57,7 +88,9 @@ class CeeMedicoApplication : Application(), ImageLoaderFactory {
     }
 
     private companion object {
-        const val IMAGE_USER_AGENT =
-            "CEEMedicoNepal/1.0 (https://ceemediconepal.xyz; Android) Coil/2.7"
+        const val BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+        const val WIKIMEDIA_USER_AGENT =
+            "CEEMedicoNepal/1.0 (https://ceemediconepal.xyz; avik96045@gmail.com) Android"
     }
 }

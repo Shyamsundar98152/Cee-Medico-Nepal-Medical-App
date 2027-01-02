@@ -475,9 +475,17 @@ fun MedicalAsyncImage(
         return
     }
 
-    val imageRequest = remember(activeUrl, retryAttempt) {
+    val activeData: Any? = remember(activeUrl) {
+        if (StudyUrlUtils.isDataImageUri(activeUrl)) {
+            StudyUrlUtils.decodeDataImageUri(activeUrl)
+        } else {
+            activeUrl
+        }
+    }
+
+    val imageRequest = remember(activeData, retryAttempt) {
         ImageRequest.Builder(context)
-            .data(activeUrl)
+            .data(activeData)
             .crossfade(true)
             .memoryCachePolicy(if (retryAttempt > 0) CachePolicy.WRITE_ONLY else CachePolicy.ENABLED)
             .diskCachePolicy(CachePolicy.ENABLED)
@@ -495,7 +503,11 @@ fun MedicalAsyncImage(
             isFailed = false
             autoRetryCount = 0
         },
-        onError = {
+        onError = { errorState ->
+            android.util.Log.w(
+                "MedicalAsyncImage",
+                "Failed loading [$activeUrl] (${candidateIndex + 1}/${candidates.size}): ${errorState.result.throwable.message}"
+            )
             if (candidateIndex + 1 < candidates.size) {
                 candidateIndex++
             } else {
@@ -533,6 +545,14 @@ fun MedicalAsyncImage(
                     autoRetryCount = 0
                     retryAttempt++
                 }
+                val browserUrl = remember(url, activeUrl) {
+                    val normalized = StudyUrlUtils.normalizeImageUrl(url).ifBlank { activeUrl }
+                    if (normalized.startsWith("https://", true) || normalized.startsWith("http://", true)) {
+                        normalized
+                    } else {
+                        ""
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -561,14 +581,33 @@ fun MedicalAsyncImage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
-                        OutlinedButton(onClick = triggerManualRetry) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Retry", style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = triggerManualRetry) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry", style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (browserUrl.isNotBlank()) {
+                                OutlinedButton(onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(browserUrl))
+                                        )
+                                    }
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
                 }

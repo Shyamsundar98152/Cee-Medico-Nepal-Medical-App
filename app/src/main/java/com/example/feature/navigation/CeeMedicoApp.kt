@@ -92,6 +92,10 @@ import com.example.feature.session.SessionViewModel
 import com.example.feature.settings.MoreHubScreen
 import com.example.feature.settings.SettingsScreen
 import com.example.feature.subscription.SubscriptionScreen
+import com.example.core.common.NotificationsHelper
+import com.example.domain.model.AppUpdateEvaluator
+import com.example.domain.model.AppUpdateStatus
+import com.example.feature.update.AppUpdatePromptDialog
 import kotlinx.coroutines.launch
 
 private data class TopLevelTab<T : Any>(
@@ -126,6 +130,59 @@ fun CeeMedicoApp(
         initialValue = container.connectivityMonitor.isCurrentlyOnline()
     )
 
+    val appContext = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val observedUpdateStatus by container.appUpdateRepository.observeUpdateStatus()
+        .collectAsStateWithLifecycle(initialValue = AppUpdateStatus.Checking)
+    var manualUpdateStatus by remember { mutableStateOf<AppUpdateStatus?>(null) }
+    var isRecheckingUpdate by remember { mutableStateOf(false) }
+    var dismissedOptionalUpdateVersion by remember { mutableStateOf<String?>(null) }
+    var lastNotifiedVersionKey by remember { mutableStateOf<String?>(null) }
+
+    val effectiveUpdateStatus = manualUpdateStatus ?: observedUpdateStatus
+
+    LaunchedEffect(observedUpdateStatus) {
+        if (observedUpdateStatus !is AppUpdateStatus.Checking) {
+            manualUpdateStatus = null
+        }
+    }
+
+    LaunchedEffect(effectiveUpdateStatus) {
+        val available = effectiveUpdateStatus as? AppUpdateStatus.UpdateAvailable ?: return@LaunchedEffect
+        val versionKey = "${available.config.latestVersionName}_${available.config.latestVersionCode}"
+        if (lastNotifiedVersionKey != versionKey) {
+            lastNotifiedVersionKey = versionKey
+            val targetUrl = AppUpdateEvaluator.sanitizeDownloadUrl(available.config.downloadUrl)
+            NotificationsHelper.showUpdateNotification(
+                context = appContext,
+                title = available.config.title,
+                body = "${available.config.message} Tap to download from $targetUrl",
+                downloadUrl = targetUrl
+            )
+        }
+    }
+
+    val performManualUpdateCheck: (onResult: (String) -> Unit) -> Unit = { onResult ->
+        scope.launch {
+            isRecheckingUpdate = true
+            val result = container.appUpdateRepository.checkForUpdate()
+            manualUpdateStatus = result
+            isRecheckingUpdate = false
+            when (result) {
+                is AppUpdateStatus.UpToDate -> {
+                    dismissedOptionalUpdateVersion = null
+                    onResult("You are using the latest version.")
+                }
+                is AppUpdateStatus.UpdateAvailable -> {
+                    dismissedOptionalUpdateVersion = null
+                    onResult("New update available! Please update the app.")
+                }
+                is AppUpdateStatus.CheckUnavailable -> onResult(result.reason)
+                AppUpdateStatus.Checking -> Unit
+            }
+        }
+    }
+
     CeeMedicoTheme(
         themeMode = settings.themeMode,
         accentPreset = settings.accentPreset
@@ -143,9 +200,33 @@ fun CeeMedicoApp(
                         uid = uid,
                         container = container,
                         pendingDeepLinkRoute = pendingDeepLinkRoute,
-                        onDeepLinkConsumed = onDeepLinkConsumed
+                        onDeepLinkConsumed = onDeepLinkConsumed,
+                        onCheckForUpdate = performManualUpdateCheck
                     )
                 }
+            }
+
+            val updateAvailable = effectiveUpdateStatus as? AppUpdateStatus.UpdateAvailable
+            val updateKey = updateAvailable?.let {
+                "${it.config.latestVersionName}_${it.config.latestVersionCode}"
+            }
+            if (updateAvailable != null && (updateAvailable.config.forceUpdate || dismissedOptionalUpdateVersion != updateKey)) {
+                AppUpdatePromptDialog(
+                    status = updateAvailable,
+                    isRechecking = isRecheckingUpdate,
+                    onRecheck = {
+                        scope.launch {
+                            isRecheckingUpdate = true
+                            manualUpdateStatus = container.appUpdateRepository.checkForUpdate()
+                            isRecheckingUpdate = false
+                        }
+                    },
+                    onDismissLater = if (!updateAvailable.config.forceUpdate) {
+                        { dismissedOptionalUpdateVersion = updateKey }
+                    } else {
+                        null
+                    }
+                )
             }
         }
     }
@@ -157,7 +238,8 @@ private fun AuthenticatedAppShell(
     uid: String,
     container: AppContainer,
     pendingDeepLinkRoute: String?,
-    onDeepLinkConsumed: () -> Unit
+    onDeepLinkConsumed: () -> Unit,
+    onCheckForUpdate: (onResult: (String) -> Unit) -> Unit
 ) {
     val context: Context = LocalContext.current.applicationContext
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -559,6 +641,7 @@ private fun AuthenticatedAppShell(
                                 onAutoSyncChange = { sessionViewModel.setAutoSyncEnabled(it) },
                                 onStudyPathOverrideChange = { sessionViewModel.setStudyCardsPathOverride(it) },
                                 onSyncNow = { sessionViewModel.syncNow() },
+                                onCheckForUpdate = onCheckForUpdate,
                                 onSignOut = performSignOut,
                                 onBack = { navController.popBackStack() }
                             )

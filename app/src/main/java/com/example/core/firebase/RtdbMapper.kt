@@ -3,6 +3,7 @@ package com.example.core.firebase
 import android.util.Log
 import com.example.core.common.NepalTime
 import com.example.core.common.StudyUrlUtils
+import com.example.domain.model.AppUpdateConfig
 import com.example.domain.model.DailyPyqQuiz
 import com.example.domain.model.ExamModule
 import com.example.domain.model.ExamScheduleItem
@@ -164,26 +165,38 @@ object RtdbMapper {
             return
         }
 
-        // If node has a "questions" child array/map alongside metadata (e.g., set { subject, chapter, questions: [...] })
+        // If node has a "questions" child array/map alongside metadata (e.g., set { name, subject, chapter, questions: [...] })
         val nestedQuestions = node.child("questions")
         if (nestedQuestions.exists() && nestedQuestions.childrenCount > 0) {
+            val isTopLevelSet = pathSegments.size <= 1
             val subject = node.readString("subject", "subjectName")
-                ?: pathSegments.getOrNull(0)
-                ?: node.key
-                ?: "General"
-            val chapter = node.readString("chapter", "chapterName", "title", "setName")
-                ?: pathSegments.getOrNull(1)
+                ?: if (isTopLevelSet) "Other" else pathSegments.getOrNull(0)
+                ?: "Other"
+            val chapter = node.readString(
+                "chapter",
+                "chapterName",
+                "chapterTitle",
+                "setName",
+                "setTitle",
+                "name",
+                "title",
+                "label"
+            )
+                ?: pathSegments.getOrNull(1)?.let { formatNodeKeyAsLabel(it) }
+                ?: node.key?.let { formatNodeKeyAsLabel(it) }
                 ?: "Practice Set"
-            val topic = node.readString("topic", "topicName") ?: pathSegments.getOrNull(2).orEmpty()
+            val topic = node.readString("topic", "topicName")
+                ?: pathSegments.getOrNull(2).orEmpty()
             val isPyqSet = node.readBoolean("isPyq", "pyq") ?: false
             val yearSet = node.readString("year", "examYear").orEmpty()
             val sourceSet = node.readString("source").orEmpty()
+            val setKeyPrefix = pathSegments.joinToString("_").ifBlank { node.key ?: "set" }
 
             for (child in nestedQuestions.children) {
                 val parsed = parseSingleMcq(
                     snapshot = child,
                     module = module,
-                    fallbackId = "${module.id}_${node.key}_${child.key}",
+                    fallbackId = "${module.id}_${setKeyPrefix}_${child.key}",
                     fallbackSubject = subject,
                     fallbackChapter = chapter,
                     fallbackTopic = topic,
@@ -238,7 +251,9 @@ object RtdbMapper {
         val correctIndex = extractCorrectIndex(snapshot, options)
         val id = snapshot.readString("id", "qid", "questionId") ?: fallbackId
         val subject = snapshot.readString("subject", "subjectName")?.ifBlank { fallbackSubject } ?: fallbackSubject
-        val chapter = snapshot.readString("chapter", "chapterName")?.ifBlank { fallbackChapter } ?: fallbackChapter
+        val chapter = snapshot.readString("chapter", "chapterName", "setName", "chapterTitle")
+            ?.takeIf { it.isNotBlank() && !it.equals("Practice Set", ignoreCase = true) }
+            ?: fallbackChapter
         val topic = snapshot.readString("topic", "topicName")?.ifBlank { fallbackTopic } ?: fallbackTopic
         val explanation = snapshot.readString("explanation", "exp", "rationale", "solution") ?: ""
         val source = snapshot.readString("source", "reference")?.ifBlank { defaultSource } ?: defaultSource
@@ -246,7 +261,21 @@ object RtdbMapper {
         val isPyq = snapshot.readBoolean("isPyq", "pyq")
             ?: (defaultPyq || year.isNotBlank() || source.contains("PYQ", ignoreCase = true) ||
                 source.contains("CEE", ignoreCase = true) || source.contains("NMCLE", ignoreCase = true))
-        val imageUrl = snapshot.readString("imageUrl", "image", "img", "diagramUrl") ?: ""
+        val rawImageUrl = snapshot.readString(
+            "imageUrl",
+            "image_url",
+            "imageLink",
+            "image",
+            "img",
+            "diagramUrl",
+            "diagram_url",
+            "diagram",
+            "photoUrl",
+            "photo",
+            "pic",
+            "picture"
+        ) ?: extractFirstMediaUrl(snapshot)
+        val imageUrl = StudyUrlUtils.normalizeImageUrl(rawImageUrl).ifBlank { rawImageUrl.trim() }
 
         return McqQuestion(
             id = id,
@@ -263,6 +292,31 @@ object RtdbMapper {
             isPyq = isPyq,
             imageUrl = imageUrl
         )
+    }
+
+    private fun extractFirstMediaUrl(snapshot: DataSnapshot): String {
+        for (key in listOf("media", "images", "imageUrls", "diagrams")) {
+            val container = snapshot.child(key)
+            if (!container.exists()) continue
+            for (child in container.children) {
+                val url = if (child.childrenCount > 0) {
+                    child.readString("url", "imageUrl", "src", "link")
+                } else {
+                    child.value?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+                }
+                if (!url.isNullOrBlank()) return url
+            }
+        }
+        return ""
+    }
+
+    private fun formatNodeKeyAsLabel(rawKey: String): String {
+        val cleaned = rawKey.trim()
+        if (cleaned.isEmpty()) return "Practice Set"
+        return cleaned
+            .replace(Regex("[_]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     private fun extractOptions(snapshot: DataSnapshot): List<String> {
@@ -842,10 +896,100 @@ object RtdbMapper {
         }.sortedByDescending { it.submittedAtMillis }
     }
 
+    fun parseAppUpdateConfig(snapshot: DataSnapshot): AppUpdateConfig? {
+        if (!snapshot.exists()) return null
+
+        val rawValue = snapshot.value
+        if (rawValue is String && rawValue.isNotBlank() && rawValue != "null") {
+            return AppUpdateConfig(latestVersionName = rawValue.trim())
+        }
+        if (rawValue is Number) {
+            return AppUpdateConfig(latestVersionCode = rawValue.toInt())
+        }
+
+        // Check nested common admin layouts: appConfig/version, appConfig/android, appConfig/update
+        val versionChild = snapshot.child("version")
+        if (versionChild.exists()) {
+            val vVal = versionChild.value
+            if (vVal is String && vVal.isNotBlank() && vVal != "null") {
+                return AppUpdateConfig(
+                    latestVersionName = vVal.trim(),
+                    latestVersionCode = snapshot.readInt("versionCode", "latestVersionCode", "buildNumber"),
+                    downloadUrl = snapshot.readString("downloadUrl", "updateUrl", "apkUrl", "url")
+                        ?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
+                        ?: AppUpdateConfig.DEFAULT_DOWNLOAD_URL,
+                    title = snapshot.readString("title", "updateTitle") ?: "App Update Required",
+                    message = snapshot.readString("message", "updateMessage", "description")
+                        ?: "A newer version of CEE Medico Nepal is available. Please update the app to continue.",
+                    releaseNotes = snapshot.readString("releaseNotes", "changelog", "notes").orEmpty(),
+                    forceUpdate = snapshot.readBoolean("forceUpdate", "required", "mandatory") ?: true
+                )
+            }
+            if (vVal is Number) {
+                return AppUpdateConfig(
+                    latestVersionName = snapshot.readString("versionName", "latestVersion", "latestVersionName").orEmpty(),
+                    latestVersionCode = vVal.toInt(),
+                    downloadUrl = snapshot.readString("downloadUrl", "updateUrl", "apkUrl", "url")
+                        ?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
+                        ?: AppUpdateConfig.DEFAULT_DOWNLOAD_URL,
+                    title = snapshot.readString("title", "updateTitle") ?: "App Update Required",
+                    message = snapshot.readString("message", "updateMessage", "description")
+                        ?: "A newer version of CEE Medico Nepal is available. Please update the app to continue.",
+                    releaseNotes = snapshot.readString("releaseNotes", "changelog", "notes").orEmpty(),
+                    forceUpdate = snapshot.readBoolean("forceUpdate", "required", "mandatory") ?: true
+                )
+            }
+            if (versionChild.childrenCount > 0) {
+                return parseAppUpdateConfig(versionChild)
+            }
+        }
+
+        val androidChild = snapshot.child("android")
+        if (androidChild.exists() && androidChild.childrenCount > 0) {
+            return parseAppUpdateConfig(androidChild)
+        }
+
+        val updateChild = snapshot.child("update")
+        if (updateChild.exists() && updateChild.childrenCount > 0) {
+            return parseAppUpdateConfig(updateChild)
+        }
+
+        val latestVersionName = snapshot.readString(
+            "versionName",
+            "latestVersion",
+            "latestVersionName",
+            "appVersion",
+            "currentVersion",
+            "version"
+        ).orEmpty()
+        val latestVersionCode = snapshot.readInt(
+            "versionCode",
+            "latestVersionCode",
+            "buildNumber",
+            "minVersionCode"
+        )
+        if (latestVersionName.isBlank() && latestVersionCode == null) return null
+
+        val downloadUrl = snapshot.readString("downloadUrl", "updateUrl", "apkUrl", "url", "link")
+            ?.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }
+            ?: AppUpdateConfig.DEFAULT_DOWNLOAD_URL
+
+        return AppUpdateConfig(
+            latestVersionName = latestVersionName,
+            latestVersionCode = latestVersionCode,
+            downloadUrl = downloadUrl,
+            title = snapshot.readString("title", "updateTitle") ?: "App Update Required",
+            message = snapshot.readString("message", "updateMessage", "description")
+                ?: "A newer version of CEE Medico Nepal is available. Please update the app to continue.",
+            releaseNotes = snapshot.readString("releaseNotes", "changelog", "notes").orEmpty(),
+            forceUpdate = snapshot.readBoolean("forceUpdate", "required", "mandatory") ?: true
+        )
+    }
+
     private val METADATA_KEYS = setOf(
-        "title", "name", "description", "duration", "durationMinutes", "singleAttempt",
+        "title", "name", "label", "setName", "setTitle", "description", "duration", "durationMinutes", "singleAttempt",
         "oneAttemptOnly", "correctMarks", "negativeMarks", "availableFrom", "availableUntil",
-        "startTime", "endTime", "subject", "subjectName", "chapter", "chapterName",
+        "startTime", "endTime", "subject", "subjectName", "chapter", "chapterName", "chapterTitle",
         "topic", "topicName", "isPyq", "pyq", "year", "examYear", "source", "updatedAt"
     )
 }

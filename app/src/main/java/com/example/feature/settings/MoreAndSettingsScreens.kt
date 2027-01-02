@@ -65,6 +65,9 @@ import com.example.core.datastore.ThemeMode
 import com.example.core.design.CeeCard
 import com.example.core.design.CeeColors
 import com.example.core.design.ModuleSelectorChips
+import androidx.compose.material.icons.rounded.SystemUpdate
+import com.example.BuildConfig
+import com.example.domain.model.AppUpdateConfig
 import com.example.domain.model.ExamModule
 import com.example.feature.session.SessionState
 
@@ -164,6 +167,7 @@ fun SettingsScreen(
     onAutoSyncChange: (Boolean) -> Unit,
     onStudyPathOverrideChange: (String) -> Unit,
     onSyncNow: () -> Unit,
+    onCheckForUpdate: (onResult: (String) -> Unit) -> Unit = {},
     onSignOut: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -171,6 +175,7 @@ fun SettingsScreen(
     var studyPathInput by remember(session.settings.studyCardsPathOverride) {
         mutableStateOf(session.settings.studyCardsPathOverride)
     }
+    var updateCheckMessage by remember { mutableStateOf<String?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -297,6 +302,51 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Save Study Cards Path")
+                        }
+                    }
+                }
+            }
+
+            item {
+                CeeCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("App Updates", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Installed Version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!updateCheckMessage.isNullOrBlank()) {
+                            Text(
+                                text = updateCheckMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                updateCheckMessage = "Checking Firebase for latest version..."
+                                onCheckForUpdate { msg -> updateCheckMessage = msg }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_check_update_button")
+                        ) {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Check for Updates")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdateConfig.DEFAULT_DOWNLOAD_URL))
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Download Latest APK")
                         }
                     }
                 }

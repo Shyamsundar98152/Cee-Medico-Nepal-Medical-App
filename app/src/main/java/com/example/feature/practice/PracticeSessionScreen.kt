@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.common.StudyUrlUtils
 import com.example.core.design.CeeCard
 import com.example.core.design.CeeColors
 import com.example.core.design.CeeEmptyState
@@ -220,7 +221,9 @@ fun PracticeSessionScreen(
                     onSelectOption = { idx -> viewModel.selectAnswer(q, idx) },
                     onToggleStrike = { idx -> viewModel.toggleStrikeOption(q.id, idx) },
                     onRevealAnswer = { viewModel.revealAnswer(q.id) },
-                    onZoomImage = { zoomImageUrl = q.imageUrl }
+                    onZoomImage = { clickedUrl ->
+                        zoomImageUrl = StudyUrlUtils.normalizeImageUrl(clickedUrl).ifBlank { clickedUrl }
+                    }
                 )
             }
 
@@ -308,7 +311,7 @@ private fun PracticeQuestionPage(
     onSelectOption: (Int) -> Unit,
     onToggleStrike: (Int) -> Unit,
     onRevealAnswer: () -> Unit,
-    onZoomImage: () -> Unit
+    onZoomImage: (String) -> Unit
 ) {
     val labels = listOf("A", "B", "C", "D", "E")
 
@@ -359,19 +362,31 @@ private fun PracticeQuestionPage(
             }
         }
 
+        val stemMedia = remember(question.id, question.question) {
+            StudyUrlUtils.extractLinkedImagesFromText(question.question)
+        }
         Text(
-            text = question.question,
+            text = stemMedia.displayText.ifBlank { question.question },
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        if (question.imageUrl.isNotBlank()) {
+        val primaryImageUrl = remember(question.imageUrl) {
+            question.imageUrl.trim()
+        }
+        val allStemImages = remember(primaryImageUrl, stemMedia.linkedImages) {
+            buildList {
+                if (primaryImageUrl.isNotBlank()) add(primaryImageUrl)
+                stemMedia.linkedImages.forEach { if (it.url !in this) add(it.url) }
+            }
+        }
+        allStemImages.forEach { imgUrl ->
             CeeCard(
-                onClick = onZoomImage,
+                onClick = { onZoomImage(imgUrl) },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 MedicalAsyncImage(
-                    url = question.imageUrl,
+                    url = imgUrl,
                     contentDescription = "Question diagram",
                     modifier = Modifier
                         .fillMaxWidth()
@@ -484,10 +499,30 @@ private fun PracticeQuestionPage(
                             color = CeeColors.Success
                         )
                     }
+                    val expMedia = remember(question.id, question.explanation) {
+                        StudyUrlUtils.extractLinkedImagesFromText(question.explanation)
+                    }
                     Text(
-                        text = question.explanation.ifBlank { "No detailed explanation attached in database for this item." },
+                        text = expMedia.displayText.ifBlank {
+                            question.explanation.ifBlank { "No detailed explanation attached in database for this item." }
+                        },
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    expMedia.linkedImages.forEach { linked ->
+                        CeeCard(
+                            onClick = { onZoomImage(linked.url) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            MedicalAsyncImage(
+                                url = linked.url,
+                                contentDescription = linked.caption,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                    }
                 }
             }
         }

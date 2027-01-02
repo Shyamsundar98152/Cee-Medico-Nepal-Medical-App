@@ -33,6 +33,10 @@ object FirebasePaths {
     const val PAYMENT_REQUESTS = "paymentRequests"
     const val PAYMENT_CONFIG = "paymentConfig"
 
+    // App version & auto-update notification config set by admin in RTDB
+    const val APP_CONFIG = "appConfig"
+    const val APP_VERSION_LEGACY = "app_version"
+
     fun mcqSetPath(module: ExamModule): String = module.rtdbPath
 
     fun dailyQuizPath(module: ExamModule, dateKey: String): String =

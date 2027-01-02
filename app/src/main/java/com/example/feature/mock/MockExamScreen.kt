@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.common.NepalTime
+import com.example.core.common.StudyUrlUtils
 import com.example.core.design.CeeCard
 import com.example.core.design.CeeColors
 import com.example.core.design.CeeEmptyState
@@ -239,7 +240,9 @@ fun MockExamScreen(
                         if (state.currentIndex != pageIndex) viewModel.jumpToQuestion(pageIndex)
                         viewModel.clearAnswer()
                     },
-                    onZoomImage = { zoomImageUrl = q.imageUrl }
+                    onZoomImage = { clickedUrl ->
+                        zoomImageUrl = StudyUrlUtils.normalizeImageUrl(clickedUrl).ifBlank { clickedUrl }
+                    }
                 )
             }
 
@@ -418,7 +421,7 @@ private fun MockQuestionPage(
     onToggleMark: () -> Unit,
     onToggleFlag: () -> Unit,
     onClearAnswer: () -> Unit,
-    onZoomImage: () -> Unit
+    onZoomImage: (String) -> Unit
 ) {
     val labels = listOf("A", "B", "C", "D", "E")
 
@@ -462,18 +465,30 @@ private fun MockQuestionPage(
             }
         }
 
+        val stemMedia = remember(question.id, question.question) {
+            StudyUrlUtils.extractLinkedImagesFromText(question.question)
+        }
         Text(
-            text = question.question,
+            text = stemMedia.displayText.ifBlank { question.question },
             style = MaterialTheme.typography.titleMedium
         )
 
-        if (question.imageUrl.isNotBlank()) {
+        val primaryImageUrl = remember(question.imageUrl) {
+            question.imageUrl.trim()
+        }
+        val allStemImages = remember(primaryImageUrl, stemMedia.linkedImages) {
+            buildList {
+                if (primaryImageUrl.isNotBlank()) add(primaryImageUrl)
+                stemMedia.linkedImages.forEach { if (it.url !in this) add(it.url) }
+            }
+        }
+        allStemImages.forEach { imgUrl ->
             CeeCard(
-                onClick = onZoomImage,
+                onClick = { onZoomImage(imgUrl) },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 MedicalAsyncImage(
-                    url = question.imageUrl,
+                    url = imgUrl,
                     contentDescription = "Question image",
                     modifier = Modifier
                         .fillMaxWidth()

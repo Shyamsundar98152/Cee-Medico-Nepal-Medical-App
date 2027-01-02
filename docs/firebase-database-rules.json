@@ -3,6 +3,16 @@
     ".read": false,
     ".write": false,
 
+    "appConfig": {
+      ".read": true,
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
+    "app_version": {
+      ".read": true,
+      ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"
+    },
+
     "mcq_sets": {
       ".read": "auth != null",
       ".write": "auth != null && auth.token.email == 'avik96045@gmail.com' && auth.token.email_verified == true"

@@ -1,6 +1,7 @@
 package com.example.feature.practice
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -92,6 +93,7 @@ fun PracticeHubScreen(
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(PracticeTocSort.BANK_ORDER) }
     var expandedSubjects by remember(module) { mutableStateOf<Set<String>>(emptySet()) }
+    var hasAutoExpanded by remember(module) { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -108,7 +110,9 @@ fun PracticeHubScreen(
             subjects.mapNotNull { subj ->
                 val subjMatch = subj.name.lowercase().contains(q)
                 val matchingChapters = subj.chapters.filter { chap ->
-                    subjMatch || chap.name.lowercase().contains(q)
+                    subjMatch ||
+                        chap.name.lowercase().contains(q) ||
+                        chap.topics.any { it.name.lowercase().contains(q) }
                 }
                 if (subjMatch || matchingChapters.isNotEmpty()) {
                     subj.copy(chapters = if (subjMatch) subj.chapters else matchingChapters)
@@ -127,6 +131,19 @@ fun PracticeHubScreen(
         }
     }
 
+    LaunchedEffect(module, displayedSubjects) {
+        if (!hasAutoExpanded && displayedSubjects.isNotEmpty()) {
+            expandedSubjects = setOf(displayedSubjects.first().name)
+            hasAutoExpanded = true
+        }
+    }
+
+    val totalChaptersCount = remember(displayedSubjects) {
+        displayedSubjects.sumOf { it.chapters.size }
+    }
+    val totalMcqsCount = remember(displayedSubjects) {
+        displayedSubjects.sumOf { it.questionCount }
+    }
     val allExpanded = displayedSubjects.isNotEmpty() && displayedSubjects.all { it.name in expandedSubjects }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -286,10 +303,17 @@ fun PracticeHubScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Organized TOC (${displayedSubjects.size} Subjects)",
-                                style = MaterialTheme.typography.titleMedium
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Subject & Chapter-wise TOC",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "${displayedSubjects.size} Subjects • $totalChaptersCount Chapters • $totalMcqsCount MCQs",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             TextButton(
                                 onClick = {
                                     expandedSubjects = if (allExpanded) {
@@ -416,7 +440,9 @@ private fun SubjectHierarchyCard(
     CeeCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -456,18 +482,24 @@ private fun SubjectHierarchyCard(
                 OutlinedButton(onClick = onPracticeSubject) {
                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Practice Subject")
+                    Text("Practice All")
                 }
             }
 
             AnimatedVisibility(visible = isExpanded) {
                 Column(modifier = Modifier.padding(top = 10.dp)) {
                     HorizontalDivider()
-                    subject.chapters.forEach { chapter ->
+                    subject.chapters.forEachIndexed { index, chapter ->
                         ChapterProgressRow(
+                            index = index + 1,
                             chapter = chapter,
                             onPracticeChapter = { onPracticeChapter(chapter.name) }
                         )
+                        if (index < subject.chapters.lastIndex) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
+                        }
                     }
                 }
             }
@@ -477,6 +509,7 @@ private fun SubjectHierarchyCard(
 
 @Composable
 private fun ChapterProgressRow(
+    index: Int,
     chapter: ChapterSummary,
     onPracticeChapter: () -> Unit
 ) {
@@ -490,8 +523,9 @@ private fun ChapterProgressRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .clickable(onClick = onPracticeChapter)
+            .padding(vertical = 10.dp, horizontal = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -500,17 +534,23 @@ private fun ChapterProgressRow(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = chapter.name,
+                    text = "$index. ${chapter.name}",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "${chapter.questionCount} Qs • ${chapter.completedCount} done • $chapLeft left • ${chapter.accuracyPercentage.toInt()}% acc",
+                    text = "${chapter.questionCount} MCQs • ${chapter.completedCount} done • $chapLeft left • ${chapter.accuracyPercentage.toInt()}% acc",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             TextButton(onClick = onPracticeChapter) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(2.dp))
                 Text("Practice")
             }
         }

@@ -49,19 +49,19 @@ class McqRepositoryImpl(
         ) { questions, attempts ->
             val attemptMap = attempts.associateBy { it.questionId }
             questions
-                .groupBy { it.subject.ifBlank { "General" } }
+                .groupBy { it.subject.ifBlank { "Other" } }
                 .entries
-                .sortedBy { it.key }
+                .sortedWith { a, b -> naturalCompare(a.key, b.key) }
                 .map { (subjectName, subjEntities) ->
                     val chapters = subjEntities
-                        .groupBy { it.chapter.ifBlank { "Core Concepts" } }
+                        .groupBy { it.chapter.ifBlank { "Practice Set" } }
                         .entries
-                        .sortedBy { it.key }
+                        .sortedWith { a, b -> naturalCompare(a.key, b.key) }
                         .map { (chapterName, chapEntities) ->
                             val topics = chapEntities
                                 .groupBy { it.topic.ifBlank { "All Topics" } }
                                 .entries
-                                .sortedBy { it.key }
+                                .sortedWith { a, b -> naturalCompare(a.key, b.key) }
                                 .map { (topicName, topicEntities) ->
                                     val topicAttempts = topicEntities.mapNotNull { attemptMap[it.id] }
                                     val correct = topicAttempts.count { it.isCorrect }
@@ -120,7 +120,15 @@ class McqRepositoryImpl(
     override suspend fun refreshModuleQuestions(module: ExamModule, force: Boolean): Result<Int> {
         return try {
             val cachedCount = mcqDao.countByModule(module.id)
-            if (!force && cachedCount > 0) {
+            val hasCollapsedLegacyChapters = if (!force && cachedCount > 0) {
+                val distinct = mcqDao.getDistinctChapters(module.id)
+                distinct.isNotEmpty() && distinct.all {
+                    it.isBlank() || it.equals("Practice Set", ignoreCase = true) || it.equals("Core Concepts", ignoreCase = true)
+                }
+            } else {
+                false
+            }
+            if (!force && cachedCount > 0 && !hasCollapsedLegacyChapters) {
                 return Result.success(cachedCount)
             }
             val ref = firebaseService.database.getReference(FirebasePaths.mcqSetPath(module))
@@ -129,7 +137,7 @@ class McqRepositoryImpl(
             val now = System.currentTimeMillis()
             val entities = questions.map { it.toEntity(now) }
             if (entities.isNotEmpty()) {
-                mcqDao.upsertAll(entities)
+                mcqDao.replaceByModule(module.id, entities)
             }
             Result.success(entities.size)
         } catch (e: CancellationException) {
@@ -254,5 +262,25 @@ class McqRepositoryImpl(
 
     private companion object {
         const val TAG = "McqRepository"
+        val NUMBER_CHUNK_REGEX = Regex("(\\d+|\\D+)")
+
+        fun naturalCompare(a: String, b: String): Int {
+            val chunksA = NUMBER_CHUNK_REGEX.findAll(a.trim()).map { it.value }.toList()
+            val chunksB = NUMBER_CHUNK_REGEX.findAll(b.trim()).map { it.value }.toList()
+            val limit = minOf(chunksA.size, chunksB.size)
+            for (i in 0 until limit) {
+                val ca = chunksA[i]
+                val cb = chunksB[i]
+                val na = ca.toBigIntegerOrNull()
+                val nb = cb.toBigIntegerOrNull()
+                val cmp = if (na != null && nb != null) {
+                    na.compareTo(nb)
+                } else {
+                    ca.compareTo(cb, ignoreCase = true)
+                }
+                if (cmp != 0) return cmp
+            }
+            return chunksA.size.compareTo(chunksB.size)
+        }
     }
 }

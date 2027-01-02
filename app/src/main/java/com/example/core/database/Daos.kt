@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -14,6 +15,9 @@ interface McqDao {
 
     @Query("SELECT * FROM cached_mcqs WHERE moduleId = :moduleId ORDER BY subject, chapter, topic")
     suspend fun getByModule(moduleId: String): List<CachedMcqEntity>
+
+    @Query("SELECT DISTINCT chapter FROM cached_mcqs WHERE moduleId = :moduleId")
+    suspend fun getDistinctChapters(moduleId: String): List<String>
 
     @Query(
         "SELECT * FROM cached_mcqs WHERE moduleId = :moduleId " +
@@ -37,6 +41,12 @@ interface McqDao {
 
     @Query("DELETE FROM cached_mcqs WHERE moduleId = :moduleId")
     suspend fun deleteByModule(moduleId: String)
+
+    @Transaction
+    suspend fun replaceByModule(moduleId: String, items: List<CachedMcqEntity>) {
+        deleteByModule(moduleId)
+        upsertAll(items)
+    }
 }
 
 @Dao

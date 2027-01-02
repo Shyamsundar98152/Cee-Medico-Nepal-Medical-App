@@ -69,4 +69,6 @@ class AppContainer(context: Context) {
     val leaderboardRepository: LeaderboardRepository = LeaderboardRepositoryImpl(firebaseService)
     val scheduleRepository: ScheduleRepository = ScheduleRepositoryImpl(firebaseService)
     val subscriptionRepository: SubscriptionRepository = SubscriptionRepositoryImpl(firebaseService)
+    val appUpdateRepository: com.example.data.update.AppUpdateRepository =
+        com.example.data.update.AppUpdateRepository(firebaseService)
 }
