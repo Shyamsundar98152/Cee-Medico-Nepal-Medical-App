@@ -33,8 +33,8 @@ Native Kotlin + Jetpack Compose + Material 3 Android application for **CEE Medic
 
 If you test a **debug** APK with Google Sign-In, register this repository's debug SHA-1 fingerprint in **Firebase Console -> Project Settings -> Your Apps (`com.ceemediconepal.app`) -> Add fingerprint**:
 
-- **Debug SHA-1:** `94:D6:97:45:EF:FE:7C:30:51:1E:8B:84:09:3F:CD:A6:97:0D:42:F5`
-- **Debug SHA-256:** `83:D9:59:94:31:FF:86:8B:04:37:51:AD:91:02:C9:98:43:41:F4:EC:6B:AD:6B:78:C1:69:50:4D:A3:7B:70:8C`
+- **Debug SHA-1:** `59:20:FE:8B:77:FA:B0:54:93:48:4E:19:37:F1:28:AA:07:0F:5F:AC`
+- **Debug SHA-256:** `3B:AA:8E:97:71:CB:57:4F:83:5D:51:FE:9E:C5:1B:96:DE:22:39:32:1A:CF:AB:3B:71:00:89:B6:84:A9:AF:5C`
 
 Also register your **release upload keystore SHA-1 / SHA-256** (and Play App Signing SHA-1 if distributing on Google Play) in the same Firebase Console app entry.
 

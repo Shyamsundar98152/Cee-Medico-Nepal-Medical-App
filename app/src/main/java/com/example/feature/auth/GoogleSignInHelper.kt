@@ -1,8 +1,11 @@
 package com.example.feature.auth
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import java.security.MessageDigest
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
@@ -247,7 +250,7 @@ object GoogleSignInHelper {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FirebaseAuthException) {
-                handleFirebaseAuthException(e, onAuthCancelled, onAuthError)
+                handleFirebaseAuthException(context, e, onAuthCancelled, onAuthError)
             } catch (e: Exception) {
                 Log.e(TAG, "Google Sign-In failed", e)
                 val msg = e.localizedMessage.orEmpty()
@@ -277,7 +280,7 @@ object GoogleSignInHelper {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: FirebaseAuthException) {
-                handleFirebaseAuthException(e, onAuthCancelled, onAuthError)
+                handleFirebaseAuthException(context, e, onAuthCancelled, onAuthError)
             } catch (e: Exception) {
                 Log.e(TAG, "Browser Google Sign-In failed", e)
                 val msg = e.localizedMessage.orEmpty()
@@ -332,6 +335,7 @@ object GoogleSignInHelper {
     }
 
     private fun handleFirebaseAuthException(
+        context: Context,
         e: FirebaseAuthException,
         onAuthCancelled: () -> Unit,
         onAuthError: (String) -> Unit
@@ -343,7 +347,43 @@ object GoogleSignInHelper {
                 onAuthError("Network error during Google Sign-In. Please check your internet connection.")
             "ERROR_OPERATION_NOT_ALLOWED" ->
                 onAuthError("Google Sign-In is not enabled in Firebase Authentication settings.")
+            "ERROR_INVALID_CERT_HASH" -> {
+                val sha1 = readAppSigningSha1(context)
+                val shaLine = if (!sha1.isNullOrBlank()) "\n\nSHA-1: $sha1" else ""
+                onAuthError(
+                    "This app build's signing certificate (SHA-1) is not registered in Firebase Console for package '${context.packageName}'. " +
+                        "Add it under Project Settings → Your Apps → Add fingerprint, then wait 1–2 minutes and try again.$shaLine"
+                )
+            }
             else -> onAuthError(e.localizedMessage ?: "Google Sign-In failed (${e.errorCode}).")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readAppSigningSha1(context: Context): String? {
+        return try {
+            val pm = context.packageManager
+            val certBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = pkgInfo.signingInfo
+                val sigs = if (signingInfo?.hasMultipleSigners() == true) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo?.signingCertificateHistory
+                }
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                pkgInfo.signatures?.firstOrNull()?.toByteArray()
+            }
+            certBytes?.let { bytes ->
+                MessageDigest.getInstance("SHA-1")
+                    .digest(bytes)
+                    .joinToString(":") { "%02X".format(it) }
+            }
+        } catch (ex: Exception) {
+            Log.w(TAG, "Unable to read signing certificate SHA-1: ${ex.message}")
+            null
         }
     }
 
